@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-10",
+  "advancedRate": {
+    "social": 0.3,
+    "attitude": 0.3,
+    "organize": 0.3,
+    "emergency": 0.1,
+    "situational": 0.1,
+    "relationship": 0.1,
+    "self": 0.1
+  },
+  "angles": [
+    {
+      "key": "comprehensive",
+      "label": "综合",
+      "hint": "不限定视角，整体分析背景、意义、问题与对策",
+      "types": ["social", "attitude", "organize", "emergency", "situational", "relationship", "self"]
+    },
+    {
+      "key": "social_governance",
+      "label": "社会治理",
+      "hint": "基层场景、社区与网格、多元主体协同、矛盾纠纷化解",
+      "types": ["social", "attitude", "organize", "emergency"]
+    },
+    {
+      "key": "policy_making",
+      "label": "政策制定",
+      "hint": "政策背景、目标、论证、配套、评估与新旧政策衔接",
+      "types": ["social", "attitude", "organize"]
+    },
+    {
+      "key": "policy_execution",
+      "label": "政策执行",
+      "hint": "落地路径、部门协同、执行偏差、考核与反馈",
+      "types": ["social", "organize"]
+    },
+    {
+      "key": "law_enforcement",
+      "label": "现场执法",
+      "hint": "执法程序、尺度、安全、围观拍摄与现场舆情",
+      "types": ["social", "emergency", "situational"]
+    },
+    {
+      "key": "mass_work",
+      "label": "群众工作",
+      "hint": "群众诉求、沟通说服、安置服务、情绪疏导",
+      "types": ["social", "organize", "emergency", "situational", "relationship"]
+    },
+    {
+      "key": "public_opinion",
+      "label": "舆论引导",
+      "hint": "信息发布、回应口径、谣言处置、媒体沟通",
+      "types": ["social", "emergency", "situational"]
+    },
+    {
+      "key": "rule_of_law",
+      "label": "法治思维",
+      "hint": "合法性、程序、权责边界、依法办事",
+      "types": ["social", "attitude"]
+    },
+    {
+      "key": "economy",
+      "label": "经济视角",
+      "hint": "产业、市场、就业、消费、成本收益",
+      "types": ["social", "attitude"]
+    },
+    {
+      "key": "livelihood",
+      "label": "民生视角",
+      "hint": "公共服务、一老一小、教育医疗、群众获得感",
+      "types": ["social", "attitude", "organize"]
+    },
+    {
+      "key": "cadre_style",
+      "label": "干部作风",
+      "hint": "担当作为、政绩观、基层减负、落实成效",
+      "types": ["social", "attitude", "organize", "relationship"]
+    }
+  ]
+}

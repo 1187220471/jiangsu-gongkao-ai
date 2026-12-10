@@ -26,6 +26,7 @@ model User {
   userCollections  UserCollection[]
   focusSessions    FocusSession[]
   shenlunPapers    ShenlunPaper[]
+  generationLogs   GenerationLog[]
 }
 
 model Record {
@@ -344,4 +345,32 @@ model ShenlunPaperQuestion {
   @@unique([paperId, questionNumber])
   @@index([paperId, questionNumber])
   @@map("user_shenlun_paper_question")
+}
+
+model GenerationLog {
+  id            String    @id @default(uuid())
+  userId        String
+  type          String
+  topic         String
+  askMode       String
+  angle         String
+  stance        String
+  facts         String[]  @default([])
+  factLevel     String?
+  questionHash  String
+  questionChars Int
+  latencyMs     Int
+  retryCount    Int       @default(0)
+  success       Boolean
+  errorCode     String?
+  cohort        String?
+  completedAt   DateTime?
+  score         Int?
+  recordId      String?
+  createdAt     DateTime  @default(now())
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([questionHash, createdAt])
+  @@index([createdAt])
 }

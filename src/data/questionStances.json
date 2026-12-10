@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-10",
+  "stances": [
+    {
+      "key": "positive",
+      "label": "正向肯定",
+      "hint": "只呈现政策背景、做法、数据与成效，不设置负面争议，答案以认同肯定为主"
+    },
+    {
+      "key": "problem",
+      "label": "问题导向",
+      "hint": "呈现具体矛盾、争议或执行难点，答案要分析原因并提出对策"
+    }
+  ],
+  "weights": {
+    "social": { "positive": 0.65, "problem": 0.35 },
+    "attitude": { "positive": 0.65, "problem": 0.35 },
+    "organize": { "positive": 0.65, "problem": 0.35 },
+    "emergency": { "positive": 0, "problem": 1 },
+    "situational": { "positive": 0, "problem": 1 },
+    "relationship": { "positive": 0, "problem": 1 },
+    "self": { "positive": 0, "problem": 1 }
+  }
+}

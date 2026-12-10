@@ -1,3 +1,8 @@
+import questionAnglesData from '../data/questionAngles.json'
+import questionStancesData from '../data/questionStances.json'
+import questionTopicsData from '../data/questionTopics.json'
+import { buildFactBlock, pickFactsForQuestion, selectPolicyFacts, type FactSelection } from './policyFacts'
+
 export interface AIMessage {
   role: 'system' | 'user' | 'assistant'
   content: string
@@ -83,285 +88,34 @@ export async function callAI(
   throw new Error('AI API error: retries exhausted')
 }
 
-// 各题型可选主题领域，用于丰富出题多样性
-// 主题来源：2026年江苏省政府工作报告 + 江苏省"十五五"规划纲要 + 近年省考热点
-const QUESTION_TOPICS: Record<string, string[]> = {
-  'social': [
-    // 经济产业热点（十五五规划+政府工作报告）
-    '新质生产力发展（如智改数转网联、人工智能+制造、未来产业布局）',
-    '低空经济发展（如低空起降场建设、低空物流配送、低空文旅消费）',
-    '数字经济创新（如国家数字经济创新发展试验区、数据要素×、算力江苏）',
-    '先进制造业集群（如1650产业体系、14个国家级集群、专精特新小巨人培育）',
-    '传统产业焕新（如钢铁行业钢化联产、石化产业炼化集成、老旧装置更新）',
-    '未来产业布局（如具身智能、量子科技、脑机接口、氢能、生物制造）',
-    '现代服务业发展（如生产性服务业万亿级集群、两业融合、总部经济）',
-    '首发经济与消费新场景（如首店首发首秀、苏超赛事经济、票根经济）',
-    '银发经济与养老产业（如智慧健康养老、康养慢游、养老金融）',
-    '平台经济规范发展（如网络货运、跨境电商、直播电商三年行动）',
-    '民营经济促进（如民营经济促进法落实、民间投资向新赛道拓展、营商环境优化）',
-    // 科技创新热点
-    '产业科技创新中心建设（如苏州实验室、紫金山实验室、科技成果转化）',
-    '双高协同发展（如高新区+高校协同、概念验证中心、中试平台）',
-    '教育科技人才一体发展（如科技商学院、卓越工程师培养、产教融合）',
-    '人工智能创新发展（如AI+千行百业、智能工厂梯度建设、单人成军创业）',
-    // 改革开放热点
-    '全国统一大市场建设（如破除地方保护、市场准入壁垒清理、五统一一开放）',
-    '制度型开放（如自贸试验区提升、生物医药全产业链开放、对接CPTPP）',
-    '营商环境优化（如高效办成一件事、换位跑一次、综合查一次）',
-    '要素市场化配置改革（如数据要素确权、苏南要素市场化配置综合改革）',
-    // 区域协调热点
-    '长三角一体化发展（如生态绿色一体化示范区、沿沪宁产业创新带）',
-    '1+3重点功能区建设（如扬子江城市群、沿海新增长极、南北共建园区）',
-    '新型城镇化与县域经济（如县城城镇化、现代化美丽宜居小城镇、兴业强县富民）',
-    // 民生热点
-    '一老一小服务保障（如普惠托育、育儿补贴、长期护理保险扩面、安宁疗护）',
-    '房地产高质量发展（如房票安置、收购存量商品房作保障房、好房子建设）',
-    '就业优先与技能提升（如新职业新岗位开发、职业技能培训、稳岗扩容）',
-    '扩中提低与共同富裕（如中等收入群体壮大、收入分配调节、三次分配）',
-    '全龄友好型社会（如青年发展型省份、人才社区建设、最懂年轻人的政策）',
-    '休假制度优化（如中小学春秋假、职工带薪错峰休假、弹性休假）',
-    '心理健康服务（如12356心理援助热线、社会心理服务体系建设）',
-    // 生态热点
-    '长江大保护与太湖治理（如长江十年禁渔、太湖水质达标、入江支流整治）',
-    '碳达峰碳中和（如碳排放双控、零碳园区工厂、可再生能源超煤电）',
-    '美丽江苏建设（如美丽中国先行区、生态产品价值实现、幸福河湖）',
-    // 文化热点
-    '文化强省建设（如文旅深度融合、水韵江苏品牌、大运河长江国家文化公园）',
-    '数字文化产业（如数字演艺、沉浸式体验、文化IP打造）',
-    '公共文化服务（如茉莉花开文艺直通车、家门口看大展、城乡文化均等化）',
-    // 治理热点
-    '数字政府建设（如苏服办一体化政务平台、城市智能中枢、数据找人）',
-    '基层智慧治理（如新时代枫桥经验、网格化管理、矛盾纠纷多元化解）',
-    '安全生产治本攻坚（如一件事全链条治理、城市基础设施生命线安全工程）',
-    '政务服务创新（如12345热线接诉即办、免申即享、政策直达快享）',
-    // 传统热点（保留）
-    '乡村振兴举措（如千万工程经验、宜居宜业和美乡村、新农人培育）',
-    '基层治理模式（如党建引领、社区自治、微心愿墙、红色物业）',
-    '民生保障改善（如老旧小区改造、加装电梯、停车难、物业管理）',
-    '教育公平与质量（如免费学前教育、基础教育扩优提质、普高学位供给）',
-    '市场监管创新（如预付卡监管、新业态监管、消费维权）',
-  ],
-  'attitude': [
-    // 政治理论类
-    '中国式现代化江苏实践（如走在前做示范、强富美高、经济大省挑大梁）',
-    '四个走在前与四个新（如科技创新、构建新发展格局、强链补链延链）',
-    '争当表率争做示范走在前列（如执行者到探索者再到领跑者的角色跃升）',
-    '两个确立与两个维护（如政治判断力、政治领悟力、政治执行力）',
-    // 发展理念类
-    '新质生产力（如高科技高效能高质量、因地制宜、与传统产业升级关系）',
-    '高质量发展（如质的有效提升和量的合理增长、全要素生产率）',
-    '有效市场与有为政府（如要素市场化配置、产业政策普惠化转型）',
-    '统筹发展和安全（如底线思维、韧性城市、本质安全）',
-    // 干部作风类
-    '干部队伍建设（如德才兼备以德为先、高素质专业化、实干担当）',
-    '青年干部成长（如扎根基层、四敢精神、敢为敢闯敢干敢首创）',
-    '正确政绩观（如为民造福、反对政绩工程形象工程、功成不必在我）',
-    '为民服务宗旨（如以人民为中心、辛苦指数换幸福指数、马上就办）',
-    '廉洁自律要求（如清正廉洁、防腐拒变、亲清政商关系）',
-    '奋斗与实干精神（如艰苦奋斗、求真务实、久久为功、钉钉子精神）',
-    // 社会治理类
-    '法治政府建设（如依法行政、公正文明执法、合法性审查）',
-    '诚信与规则意识（如社会信用体系、契约精神、政务诚信）',
-    '学习提升观念（如终身学习、本领恐慌、专业化能力）',
-    '团结合作意识（如团队协作、集体主义、跨部门协同）',
-    '创新精神与担当（如改革攻坚、先行先试、容错纠错）',
-  ],
-  'organize': [
-    // 经济工作类
-    '新质生产力调研（如智改数转网联成效、人工智能赋能产业、未来产业培育）',
-    '营商环境调研（如企业诉求、政策落实、办事便利度、换位跑一次体验）',
-    '促消费活动组织（如苏新消费品牌、两新政策落实、以旧换新活动）',
-    '招商引资活动（如产业链招商、应用场景招商、营商环境招商）',
-    '重大项目推进（如两重项目建设、省重大项目服务、民间投资引导）',
-    // 科技教育类
-    '科技成果转化调研（如概念验证中心、中试平台、技术经理人队伍建设）',
-    '人才服务活动（如人才社区建设、苏畅人才服务、青年人才引进）',
-    '科普宣传活动（如人工智能素养提升、数字技能培训、全民科学素质）',
-    // 民生服务类
-    '一老一小服务调研（如普惠托育、居家养老、长期护理保险、育儿补贴）',
-    '住房保障调研（如房票安置、老旧小区改造、保障性住房建设）',
-    '就业服务活动（如重点群体就业帮扶、新职业培训、稳岗扩容行动）',
-    '心理健康服务推广（如12356热线宣传、社区心理服务、职场心理疏导）',
-    // 社会治理类
-    '安全生产检查（如治本攻坚三年行动、一件事全链条治理、隐患排查）',
-    '生态环境调研（如长江大保护、太湖综合治理、零碳园区建设）',
-    '基层治理调研（如新时代枫桥经验、网格化管理、智慧社区建设）',
-    '乡村振兴调研（如千万工程经验、宜居宜业和美乡村、特色田园乡村）',
-    // 文化宣传类
-    '文旅融合活动策划（如水韵江苏品牌、大运河文旅、乡村旅游推广）',
-    '文明城市创建（如公民道德建设、志愿服务、公共文化服务提质）',
-    '政策宣讲活动（如两会精神宣讲、惠企政策解读、民生政策宣传）',
-    // 传统类型（保留）
-    '培训活动安排（如业务培训、技能培训、干部轮训）',
-    '志愿服务活动（如社区服务、帮扶慰问、文明劝导）',
-    '应急演练组织（如消防演练、防汛演练、防灾减灾演练）',
-    '专项整治行动（如安全检查、环境治理、市场整顿）',
-    '试点推广工作（如新模式试点、经验总结、全面推广）',
-    // ========== 新增：真实实务场景（面向江苏基层政务） ==========
-    // 项目验收考核类
-    '重点项目验收（如园区项目、产业基金、政策补贴发放成效检查）',
-    '专项资金审计（如涉企专项资金使用情况核查、绩效评价）',
-    '年度工作考核（如单位年终目标考核、个人述职评议准备）',
-    // 政府采购与招标类
-    '采购需求论证（如物资采购、服务外包、信息化项目的需求论证与参数制定）',
-    '招标投诉处理（如招投标过程中的异议答复、投诉核查与答复）',
-    // 信访与投诉处理类
-    '信访件办理（如上级交办信访件核查处理、结果上报与反馈）',
-    '重复访化解（如信访积案梳理、多部门协调、化解方案制定）',
-    '投诉举报核查（如企业群众投诉举报件核查、约谈与整改督促）',
-    // 媒体与舆情类
-    '新闻发布筹备（如突发事件新闻通报、重大政策吹风会方案制定）',
-    '舆情回应处置（如网络舆情监测、研判、回应口径制定与发布）',
-    // 会议与接待类
-    '重要会议筹备（如现场会、推进会、座谈会的方案制定与保障）',
-    '上级调研接待（如调研行程安排、资料准备、现场点选定）',
-    // 综合协调类
-    '多部门联席会议（如跨部门协调、任务分解、责任清单制定）',
-    '年度工作计划制定（如单位年度工作要点、责任分工、时间节点）',
-    // 基层实务类
-    '村（居）民议事会（如民主协商、矛盾调解、集体经济议事）',
-    '网格化管理工作（如网格员队伍建设、事项处置流程、考核管理）',
-  ],
-  'emergency': [
-    // 安全生产类
-    '安全生产事故（如高层建筑消防、燃气泄漏、厂中厂事故、危化品泄漏）',
-    '城市基础设施故障（如城市生命线安全工程报警、桥梁隧道异常、内涝）',
-    '自然灾害应对（如台风暴雨、极端高温、暴雪冰冻、淮河防汛）',
-    // 公共安全类
-    '群体性事件（如聚集维权、网络舆情发酵、拆迁安置纠纷、欠薪讨薪）',
-    '公共卫生突发事件（如食品安全事件、传染病聚集、疫苗接种异常反应）',
-    '执法现场突发（如暴力抗法、阻碍执法、投诉升级、媒体现场采访）',
-    // 社会治理类
-    '矛盾纠纷激化（如邻里冲突、劳资纠纷、医患纠纷、物业矛盾升级）',
-    '新业态突发事件（如网约车冲突、外卖骑手聚集、直播带货舆情）',
-    // 民生应急类
-    '公共设施故障（如大规模停水停电、电梯困人、供暖故障、通信中断）',
-    '环境污染突发（如企业偷排、秸秆焚烧引发雾霾、船舶污染、噪音扰民）',
-    '紧急任务执行（如临时接待上级检查、突发督查、紧急会议筹备）',
-    // ========== 新增：真实应急实务场景 ==========
-    // 网络舆情类
-    '网络舆情爆发（如涉及本地负面新闻热搜、官员不当言沦引发争议）',
-    '网络谣言扩散（如不实信息在微信微博扩散、引发公众恐慌或恐慌）',
-    // 群众聚集类
-    '群众集体上访（如大批人员到政府门口聚集、反映拆迁补偿问题）',
-    '楼盘维权事件（如开发商爆雷、购房业主集体维权、封锁售楼处）',
-    '劳资纠纷激化（如企业拖欠工资、工人围堵厂区、集体讨薪）',
-    // 突发公共事件类
-    '校园突发事件（如学生食物中毒、校园踩踏、师生冲突升级）',
-    '医患矛盾激化（如患者家属闹事、伤医事件、医疗事故纠纷）',
-    '大型活动事故（如演唱会/展会发生踩踏、火灾、人员伤亡）',
-    // 安全事故处置类
-    '建筑工地事故（如塔吊倒塌、高空坠落、坍塌事故应急处置）',
-    '化工企业泄漏（如危化品运输泄漏、罐区爆炸、应急疏散）',
-    '矿山安全事故（如煤矿透水、瓦斯爆炸、地下矿山紧急撤离）',
-    // 监管执法类
-    '黑加油点查处（如发现非法加油站、流动加油车、危险作业）',
-    '传销组织查处（如端掉传销窝点、遣返涉传人员、化解对立情绪）',
-    '重大假冒伪劣（如查获假农资、假食品、假药引发的召回和安抚）',
-    // 自然灾害类
-    '地震灾害应对（如有感地震、建筑物受损、次生灾害防控）',
-    '危房坍塌事故（如老旧厂房倒塌、商场专柜塌陷、人员搜救）',
-    '堤防管涌险情（如长江堤防发现管涌、渗漏、滑坡等险情）',
-  ],
-  'relationship': [
-    // 工作分歧类
-    '与领导意见分歧（如工作思路不同、任务分配争议、汇报方式差异）',
-    '与同事工作矛盾（如任务推诿、责任划分不清、竞争合作关系紧张）',
-    '跨部门协调困难（如信息共享不畅、资源调配冲突、部门本位主义）',
-    // 群众工作类
-    '群众不理解不配合（如政策解释不被接受、诉求无法满足、情绪激动）',
-    '服务对象投诉（如办事群众不满、企业诉求未解决、服务态度被质疑）',
-    // 团队管理类
-    '下属工作积极性不高（如年轻干部躺平、老员工懈怠、任务拖延）',
-    '新人适应困难（如角色转换慢、能力短板、融入团队难）',
-    '工作被误解或冤枉（如背锅、功劳被抢、被领导批评错怪）',
-    // 特殊情境类
-    '亲友请托办事（如说情打招呼、要求照顾、违反原则的求助）',
-    '老同事倚老卖老（如不服从安排、消极应付、传播负面情绪）',
-  ],
-  'self': [
-    '个人优势与不足（如性格特点、能力特长、短板弱项与改进）',
-    '报考动机与职业规划（如为什么选择公务员、对岗位的理解、职业目标）',
-    '工作经历与感悟（如最难忘的事、成长收获、失败教训）',
-    '学习经历与收获（如专业学习、培训经历、自学提升）',
-    '价值观与人生态度（如成功标准、幸福理解、人生选择）',
-    '应对压力与挫折（如遇到困难、失败经历、如何调整心态）',
-    '兴趣爱好与特长（如阅读习惯、运动爱好、文艺特长）',
-    '对江苏发展的认识（如强富美高、走在前做示范、经济大省挑大梁的理解）',
-  ],
-  'situational': [
-    // ========== 情景模拟类：面向群众的沟通 ==========
-    // 政务服务场景
-    '窗口办事沟通（如群众不了解办事流程、所需材料不全、多次跑腿引发不满）',
-    '政策解读沟通（如群众对拆迁补偿标准不满、要求提高补偿、情绪激动）',
-    '投诉处理沟通（如群众反映噪音扰民、占道经营屡禁不止、要求执法）',
-    // 基层治理场景
-    '社区纠纷调解（如楼上漏水引发邻里矛盾、物业费收缴困难、业主与物业冲突）',
-    '违建拆除沟通（如居民违规搭建阳光房、城管上门沟通遭抵制）',
-    '流动人口管理（如出租屋备案、群租房整治、流动人口信息登记）',
-    // 信访维稳场景
-    '上访群众劝导（如长期上访户反映诉求、情绪失控、反复纠缠）',
-    '网络舆情回应（如市民在网上发帖反映问题、引发关注和转发）',
-    '征地拆迁沟通（如城中村改造项目、居民对安置方案不满意、拒绝搬迁）',
-    // 应急处置场景
-    '安全事故安抚（如工厂发生安全事故、家属情绪激动、要求赔偿和说法）',
-    '灾害应急疏散（如台风预警需转移群众、部分居民不愿配合撤离）',
-    '疫情封控沟通（如小区发现阳性病例、居民对封控措施不满、要求解封）',
-    // 执法场景
-    '摊贩管理沟通（如无照摊贩占道经营、城管执法时遭围观和质疑）',
-    '企业检查沟通（如环保检查发现违规、 企业负责人不配合、试图行贿）',
-    '交通执法沟通（如市民对违章处罚不服、质疑执法标准、要求撤单）',
-    // 人事场景
-    '同事矛盾调解（如两位同事因工作分工产生矛盾、互相投诉）',
-    '下属工作指导（如新同事业务不熟、工作出错多、产生畏难情绪）',
-    '领导汇报沟通（如向领导汇报坏消息、可能被追责、需如实说明）',
-    // 特殊场景
-    '媒体采访沟通（如记者追问突发事件、涉及敏感信息、需谨慎表态）',
-    '老同志沟通（如资深同事倚老卖老、不服从工作安排、传播负面情绪）',
-    '亲友请托沟通（如亲友打探消息、说情打招呼、请求照顾）',
-    '服务对象回访（如企业对惠企政策不满意、认为申报程序繁琐、要求改进）',
-  ],
+// 主题池与元数据：外置到 src/data/questionTopics.json（2026-12-09 起）
+// 字段：id / type / topic / domain / tags / factQuery / status / source
+export type TopicType = 'social' | 'attitude' | 'organize' | 'emergency' | 'relationship' | 'self' | 'situational'
+
+export interface TopicRecord {
+  id: string
+  type: TopicType
+  topic: string
+  domain: string
+  tags: string[]
+  factQuery: string
+  status: string
+  source: string
 }
 
-// ========== 主题领域分类（15个领域，均衡出题） ==========
-// 每个领域的核心关键词，用于自动分类和领域级去重
-// 来源：2026年江苏省政府工作报告 · 十五五规划纲要 · 近年省考高频
-const TOPIC_DOMAIN_KEYWORDS: Record<string, string[]> = {
-  '经济产业':   ['经济产业','新质生产力','产业','制造业','消费','民营经济','平台经济','首发经济','招商引资','总部经济','现代服务业','银发经济','先进制造','产业集群','传统产业'],
-  '科技创新':   ['科技','人工智能','AI','创新','实验室','未来产业','脑机','量子','氢能','生物制造','具身智能','智能工厂','概念验证','中试平台','灯塔工厂'],
-  '数字经济':   ['数字经济','数据','数字化','算力','电商','网络','信息','数字','6G','物联网','软件和信息'],
-  '改革开放':   ['改革开放','改革','开放','营商','统一大市场','要素市场','自贸','CPTPP','制度型开放','免申即享'],
-  '区域协调':   ['区域','长三角','城市群','县域','一体化','城镇化','南北共建','功能区','1+3','扬子江','跨江','向海'],
-  '民生保障':   ['民生','养老','住房','托育','育儿','一老一小','全龄友好','房票','保障房','扩中提低','休','心理','12356'],
-  '教育人才':   ['教育','人才','产教融合','卓越工程师','科技商学院','高校','双高协同','科教','培训','终身学习'],
-  '就业创业':   ['就业','技能','创业','岗位','稳岗','职业培训','新职业'],
-  '生态文明':   ['生态','环境','绿色','低碳','碳','长江','太湖','美丽','零碳','可再生','湿地','排放','大保护'],
-  '文化发展':   ['文化','文旅','旅游','运河','文艺','非遗','文明','茉莉花','水韵','国家文化公园','文化产业'],
-  '社会治理':   ['治理','基层','社区','网格','枫桥','矛盾','信访','12345','苏服办','接诉即办','智慧治理'],
-  '安全生产':   ['安全','应急','消防','防灾','隐患','事故','生命线','本质安全','抢险','排查','管涌'],
-  '法治建设':   ['法治','执法','诚信','信用','依法','公正','政府建设','合法','合规'],
-  '乡村振兴':   ['乡村','三农','农村','振兴','千万工程','和美','新农人','农业','田园','惠农'],
-  '干部队伍':   ['干部','政绩','廉洁','担当','作风','为民','四敢','钉钉子','青年干部','宗旨','亲清'],
+const TOPIC_RECORDS = ((questionTopicsData as { topics: TopicRecord[] }).topics)
+  .filter(record => record.status !== 'disabled')
+
+const QUESTION_TOPICS: Record<string, string[]> = {}
+const TOPIC_META = new Map<string, TopicRecord>()
+for (const record of TOPIC_RECORDS) {
+  if (!QUESTION_TOPICS[record.type]) QUESTION_TOPICS[record.type] = []
+  QUESTION_TOPICS[record.type].push(record.topic)
+  TOPIC_META.set(record.topic, record)
 }
 
-/**
- * 根据主题字符串自动归类到对应的领域
- * 算法：计算每个领域的命中关键词数，选最多的；平局取第一个
- */
 function getTopicDomain(topic: string): string {
-  let bestDomain = '经济产业' // fallback
-  let bestScore = 0
-  for (const [domain, keywords] of Object.entries(TOPIC_DOMAIN_KEYWORDS)) {
-    let score = 0
-    for (const kw of keywords) {
-      if (topic.includes(kw)) score++
-    }
-    if (score > bestScore) {
-      bestScore = score
-      bestDomain = domain
-    }
-  }
-  return bestDomain
+  return TOPIC_META.get(topic)?.domain ?? '经济产业'
 }
 
 /**
@@ -402,7 +156,177 @@ const TYPE_ALIASES: Record<string, string> = {
   material: 'social',
 }
 
-export async function generateQuestion(type: string, excludeTopics: string[] = [], excludeDomains: string[] = []): Promise<{ question: string; topic: string; domain: string }> {
+export type FactsMode = 'off' | 'random' | 'deterministic'
+export type AskMode = 'random' | 'basic' | 'advanced'
+
+export interface QuestionAngle {
+  key: string
+  label: string
+  hint: string
+  types: string[]
+}
+
+const ANGLE_DATA = questionAnglesData as {
+  angles: QuestionAngle[]
+  advancedRate: Record<string, number>
+}
+const ANGLES = ANGLE_DATA.angles
+const ANGLE_MAP = new Map(ANGLES.map(angle => [angle.key, angle]))
+const COMPREHENSIVE = ANGLE_MAP.get('comprehensive') as QuestionAngle
+
+export interface AskSelection {
+  mode: 'basic' | 'advanced'
+  angle: QuestionAngle
+}
+
+export type StanceKey = 'positive' | 'problem'
+
+export interface StanceRecord {
+  key: StanceKey
+  label: string
+  hint: string
+}
+
+const STANCE_DATA = questionStancesData as {
+  stances: StanceRecord[]
+  weights: Record<string, Record<StanceKey, number>>
+}
+const STANCE_MAP = new Map(STANCE_DATA.stances.map(stance => [stance.key, stance]))
+const POSITIVE = STANCE_MAP.get('positive') as StanceRecord
+const PROBLEM = STANCE_MAP.get('problem') as StanceRecord
+
+/** 按题型抽取向：社会/态度/组织正向 65%，其余题型全部问题导向 */
+export function pickStance(type: string, mode: 'random' | StanceKey = 'random'): StanceRecord {
+  const normalized = TYPE_ALIASES[type] || type
+  if (mode === 'positive' || mode === 'problem') return mode === 'positive' ? POSITIVE : PROBLEM
+  const weight = STANCE_DATA.weights[normalized]
+  const positiveRate = weight ? weight.positive : 0
+  return Math.random() < positiveRate ? POSITIVE : PROBLEM
+}
+
+/** 取向指令：正向题不设负面情节，问题题要有真矛盾 */
+export function buildStanceBlock(stance: StanceRecord): string {
+  if (stance.key === 'positive') {
+    return `【题目取向】正向肯定
+- 题干只呈现政策背景、具体做法、数据或制度成果、群众反馈，不设置问题、争议、投诉、推诿等负面情节
+- 不出现“但是/然而/质疑/争议/投诉”等转折或负面表述，不要为了制造难度编造问题
+- 问法用“你怎么看/有什么启示/说明了什么”；答案应认同肯定、提炼经验、说明推广价值
+- 正向题也要写足信息：至少 3 个具体做法或数据点、2 类主体反馈，字数不得少于 180 字（进阶不少于 220 字）`
+  }
+  return `【题目取向】问题导向
+- 题干要呈现具体矛盾、争议或执行难点，让考生能分析原因、提出对策
+- 问法用“你怎么看/怎么办”，避免只写成绩不讲问题`
+}
+
+/**
+ * 按题型配比抽问法：
+ * - 社会现象/态度观点/组织管理：进阶 30%
+ * - 应急/情景/人际/自我：进阶 10%
+ * - 基础一律“综合”；进阶从该题型可用角度里随机
+ */
+export function pickAskSelection(
+  type: string,
+  mode: AskMode = 'random',
+  preferredAngle?: string,
+  stance: StanceKey = 'problem',
+): AskSelection {
+  const normalized = TYPE_ALIASES[type] || type
+  if (mode === 'basic') return { mode: 'basic', angle: COMPREHENSIVE }
+
+  const applicable = ANGLES.filter(angle => {
+    if (angle.key === 'comprehensive') return false
+    if (!angle.types.includes(normalized)) return false
+    // 正向题不配“现场执法/舆论引导”这类天然带冲突的角度
+    if (stance === 'positive' && ['law_enforcement', 'public_opinion'].includes(angle.key)) return false
+    return true
+  })
+  const rate = ANGLE_DATA.advancedRate[normalized] ?? 0.1
+  const advanced = mode === 'advanced' || Math.random() < rate
+  if (!advanced || applicable.length === 0) {
+    return { mode: 'basic', angle: COMPREHENSIVE }
+  }
+
+  const preferred = preferredAngle
+    ? applicable.find(angle => angle.key === preferredAngle)
+    : undefined
+  const angle = preferred ?? applicable[Math.floor(Math.random() * applicable.length)]
+  return { mode: 'advanced', angle }
+}
+
+/** 角度指令：不仅改问法，还要改题干的信息重心 */
+export function buildAngleBlock(selection: AskSelection): string {
+  if (selection.mode === 'basic') {
+    return `【设问角度】综合
+- 不限定视角，整体分析背景、意义、问题与对策
+- 题干末尾直接用“你怎么看/怎么办”，不要加“从……角度”`
+  }
+  return `【设问角度】${selection.angle.label}
+- 题干末尾必须明确写出“从${selection.angle.label}的角度，你怎么看/怎么办”
+- 题干的信息重心必须围绕：${selection.angle.hint}
+- 不能只加一句问法：主体、矛盾、约束要随角度变化，让考生能答出该角度的专业内容`
+}
+
+export interface GenerateQuestionOptions {
+  recentFacts?: string[]
+  factsMode?: FactsMode
+  askMode?: AskMode
+  angle?: string
+  stance?: 'random' | StanceKey
+}
+
+function lengthRule(selection: AskSelection): string {
+  return selection.mode === 'advanced'
+    ? '16. 题目字数控制在220-280字之间，题干信息要能支撑该角度的专业作答'
+    : '16. 题目字数控制在180-220字之间，题干信息精炼但关键要素齐全'
+}
+
+/** 人际关系类只保留“你怎么办”，不留“你怎么看、怎么办” */
+export function normalizeRelationshipQuestion(text: string): string {
+  let out = text.trim()
+  out = out.replace(/你怎么看[、，,和与]?\s*(?:你)?(?:会)?怎么办/g, '你怎么办')
+  out = out.replace(/你怎么看[？?]\s*(?:你)?(?:会)?怎么办/g, '你怎么办')
+  out = out.replace(/你怎么看[？?]?\s*/g, '')
+  out = out.replace(/你会怎么做/g, '你怎么办').replace(/你打算怎么做/g, '你怎么办')
+  if (!out.includes('怎么办') && !out.includes('如何处理') && !out.includes('怎么处理') && !out.includes('怎么做')) {
+    const trimmed = out.replace(/\s+$/, '')
+    out = /[，,；;：:]$/.test(trimmed)
+      ? trimmed + '你怎么办？'
+      : trimmed.replace(/[。？?]$/, '') + '。你怎么办？'
+  }
+  return out
+}
+
+/** 字数是否明显偏离目标（给一次重试机会，不做无限重试） */
+export function needsLengthRetry(question: string, mode: 'basic' | 'advanced'): boolean {
+  const length = question.replace(/\s/g, '').length
+  return mode === 'advanced' ? length < 220 || length > 330 : length < 180 || length > 270
+}
+
+/** 某题型的主题池大小（用于自适应去重窗口） */
+export function getTopicPoolSize(type: string): number {
+  const normalized = TYPE_ALIASES[type] || type
+  return (QUESTION_TOPICS[normalized] || QUESTION_TOPICS['social']).length
+}
+
+/** 去重窗口：池子的 40%，最少 5、最多 25 —— 小池子不再被 25 条硬窗口吃干 */
+export function getTopicWindow(type: string): number {
+  const size = getTopicPoolSize(type)
+  return Math.min(25, Math.max(5, Math.round(size * 0.4)))
+}
+
+/** 从全局 recentTopics 中筛出属于指定题型的历史主题 */
+export function getRecentTopicsForType(recentTopics: string[], type: string): string[] {
+  const normalized = TYPE_ALIASES[type] || type
+  const pool = new Set(QUESTION_TOPICS[normalized] || [])
+  return recentTopics.filter(topic => pool.has(topic))
+}
+
+export async function generateQuestion(
+  type: string,
+  excludeTopics: string[] = [],
+  excludeDomains: string[] = [],
+  options: GenerateQuestionOptions = {},
+): Promise<{ question: string; topic: string; domain: string; facts: string[]; factLevel?: string; askMode: 'basic' | 'advanced'; angle: string; angleLabel: string; stance: StanceKey; stanceLabel: string; latencyMs: number; retryCount: number }> {
   const normalizedType = TYPE_ALIASES[type] || type
   const typeMap: Record<string, string> = {
     'social': '社会现象类',
@@ -415,16 +339,72 @@ export async function generateQuestion(type: string, excludeTopics: string[] = [
   }
 
   const typeName = typeMap[normalizedType] || '社会现象类'
+  const startedAt = Date.now()
+  let retryCount = 0
 
   // 【核心改进】由代码确定性地选择一个主题，不再给AI 5个候选让它"随机"选
   const selectedTopic = getRandomTopic(normalizedType, excludeTopics, excludeDomains)
+
+  // 按主题检索政策事实：优先市级（写“某市”），无命中回落省级（写“我省”）
+  // 自我认知、人际关系不注入：这两类考的是个人经历与沟通，政策事实会跑偏
+  // P0：返回 top 候选后随机取 1–2 条，并排除用户最近用过的事实，降低重复感
+  const mode: FactsMode = options.factsMode
+    ?? (process.env.POLICY_FACTS_MODE as FactsMode | undefined)
+    ?? 'random'
+  const emptySelection: FactSelection = { level: 'city', facts: [] }
+  let factSelection = emptySelection
+  if (mode !== 'off' && normalizedType !== 'self' && normalizedType !== 'relationship') {
+    const factQuery = TOPIC_META.get(selectedTopic)?.factQuery || selectedTopic
+    const selection = selectPolicyFacts(factQuery, {
+      maxCandidates: 8,
+      excludeFacts: options.recentFacts ?? [],
+      // 态度观点优先用国家级时政：江苏题常要求“从国家视角谈意义”
+      preferNational: normalizedType === 'attitude',
+    })
+    factSelection = {
+      level: selection.level,
+      facts: pickFactsForQuestion(selection.facts, mode === 'deterministic' ? 'deterministic' : 'random'),
+    }
+  }
+  const factBlock = buildFactBlock(factSelection)
+  const stance = pickStance(normalizedType, options.stance ?? 'random')
+  const stanceBlock = buildStanceBlock(stance)
+  const askSelection = pickAskSelection(
+    normalizedType,
+    options.askMode ?? 'random',
+    options.angle,
+    stance.key,
+  )
+  const styleBlock = buildAngleBlock(askSelection)
+  if (factSelection.facts.length > 0) {
+    console.log(`[policyFacts] ${selectedTopic} → ${factSelection.level}: ${factSelection.facts.map(f => f.id).join(',')}`)
+  }
+
+  const infoRule = stance.key === 'positive'
+    ? `5. 题干信息以政策背景、具体做法、数据或制度成果、群众反馈为主；不设置问题、争议、投诉、推诿等负面情节，不出现“但是/然而/质疑/争议”等转折`
+    : `5. 题干中必须嵌入可直接转化为答题要点的信息：
+   - 包含多方主体（如政府部门、企业、群众、媒体等）的不同态度或行为
+   - 包含问题的具体表现、产生原因的部分线索
+   - 包含相关政策背景或制度约束条件
+   - 包含具体的数据、比例、时间、地点等细节
+   - 这些丰富信息让考生在阅读题干时就能提炼出答题方向`
+  const socialRule = stance.key === 'positive'
+    ? `7. 社会现象类正向题要体现“某地推行某政策/出现某积极变化，取得成效，你怎么看”的格式；题干包含政策背景、具体做法、数据或制度成果、群众评价`
+    : `7. 社会现象类要体现"某地推行了某政策/出现了某现象，你怎么看"的格式，题干中需包含现象产生的背景、涉及的主体、已采取的措施、存在的争议等`
+  const organizeRule = stance.key === 'positive'
+    ? `8. 组织管理类正向题要体现“某地推进某工作取得成效，领导让你总结经验并推广，你会怎么开展”的格式；题干包含工作目标、主要做法、实际成效、推广条件`
+    : `8. 组织管理类要体现"领导让你负责某工作，你会怎么开展"的格式，题干中需包含工作目标、时间要求、资源条件、参与人员、限制因素等`
 
   const systemPrompt = `你是一位资深江苏省公务员面试命题专家，精通江苏省考面试的命题风格和特点。你需要生成一道高质量的江苏省公务员结构化面试题。
 
 【题型】${typeName}
 
 【指定主题】请围绕以下主题出题（不要偏离）：
-${selectedTopic}
+${selectedTopic}${factBlock}
+
+${stanceBlock}
+
+${styleBlock}
 
 【必须遵守的规则】
 1. 严格按照上述【指定主题】出题，不要自行更换主题
@@ -434,62 +414,78 @@ ${selectedTopic}
 【出题要求】
 1. 题目必须紧密结合江苏省情、基层治理实际或社会热点，优先2025-2026年真实热点
 2. 根据所选主题，自然融入相关的政策术语和概念（紧扣主题，不要堆砌不相关词汇）
-3. 题目可结合江苏省13个地级市的地方特色来设定场景（根据主题自然选用，不强求）：
-   - 南京：软件和信息服务业万亿级、6G之城、紫金山实验室、场景开放之城、地铁运营524公里
-   - 苏州：苏州工业园区、3个万亿级产业、苏州智造、OPC创业、古城保护更新
-   - 无锡：465产业集群、物联网/集成电路、零基预算改革、太湖湾科创带、灯塔工厂
-   - 常州：新能源之都、动力电池、智改数转网联、两湖创新区
-   - 南通：跨江融合/八龙过江、船舶海工、向海发展、家纺市场、张謇企业家精神
-   - 徐州：区域中心城市、工程机械之都、淮海经济区、汉文化、马庄经验
-   - 连云港：一带一路强支点、中哈物流基地、港口经济、西游文化、海洋经济
-   - 淮安：运河之都、世界美食之都、台资高地、内河航运、周恩来精神
-   - 盐城：国际湿地城市、新能源发电量全省第一、零碳园区、粮食产量全省前列
-   - 扬州：三个名城、世界运河之都、瘦西湖文旅、大运河文化、淮扬菜
-   - 镇江：宁镇一体化、四群八链、航空航天/智能农机、要素市场化配置改革
-   - 泰州：大健康产业、生物医药/海工船舶、梅兰芳文化、早茶文化、三个不相信
-   - 宿迁：电商名城、中国酒都、四化同步集成改革、膜材料/激光、数智新城
-4. 背景信息要丰富具体：包含具体的场景、单位、人物角色、时间背景，必要时引用真实数据（如江苏GDP14.2万亿、人均16.7万、制造业占比33.5%，或引用上述各地市特色产业数据）
-5. 题干中必须嵌入可直接转化为答题要点的信息：
-   - 包含多方主体（如政府部门、企业、群众、媒体等）的不同态度或行为
-   - 包含问题的具体表现、产生原因的部分线索
-   - 包含相关政策背景或制度约束条件
-   - 包含具体的数据、比例、时间、地点等细节
-   - 这些丰富信息让考生在阅读题干时就能提炼出答题方向
+3. 题目可结合江苏13个设区市的真实特色设定场景，允许出现真实城市名；不得虚构地名或机构名称
+4. 背景信息要丰富具体：包含具体的场景、单位、人物角色、时间背景，必要时引用真实数据（如江苏GDP14.2万亿、人均16.7万、制造业占比33.5%）
+${infoRule}
 6. 题目表述要符合江苏省考真题风格：背景完整、逻辑清晰、问法明确
-7. 社会现象类要体现"某地推行了某政策/出现了某现象，你怎么看"的格式，题干中需包含现象产生的背景、涉及的主体、已采取的措施、存在的争议等
-8. 组织管理类要体现"领导让你负责某工作，你会怎么开展"的格式，题干中需包含工作目标、时间要求、资源条件、参与人员、限制因素等
+${socialRule}
+${organizeRule}
 9. 应急应变类要体现"突发某情况，你会怎么办"的格式，题干中需包含现场状况、涉及人员、紧急程度、已有反应、潜在风险等
-10. 人际关系类要体现"你与某人有矛盾/分歧，你怎么办"的格式，题干中需包含矛盾起因、双方立场、工作影响、过往沟通情况等
+10. 人际关系类要体现"你与某人有矛盾/分歧，你怎么办"的格式，题干中需包含矛盾起因、双方立场、工作影响、过往沟通情况等；只问“你怎么办”，不得问“你怎么看”，不得出现“怎么看、怎么办”
 11. 态度观点类要体现对某名言/政策/观点的理解和看法，题干中需包含观点出处、现实背景、社会反响、相关案例等
 12. 自我认知类要结合报考岗位和个人经历，题干中需包含岗位要求、个人背景、具体事件等
 13. 情景模拟类要体现"假如你是xxx，面对这一情形，你会说些什么？请现场模拟"的格式，题干中需包含具体身份设定、沟通对象、问题情境、各方诉求等，让考生有明确的模拟对象和场景
 14. 避免编造不存在的政策名称，使用通用表述或真实政策（如确实需要可用"某市""某地"代替）
 15. 只输出【主题】标记和题目内容，不要输出任何分析、题型说明、提示文字
-16. 题目字数控制在200-250字之间，题干信息精炼但关键要素齐全`
+${lengthRule(askSelection)}`
 
   const userPrompt = `请围绕主题"${selectedTopic}"，生成一道${typeName}的江苏省公务员面试题。要求紧扣主题、背景具体、贴合江苏省考风格。`
 
-  const rawResponse = await callAI([
-    { role: 'system', content: systemPrompt },
-    { role: 'user', content: userPrompt },
-  ], 0.9)  // temperature保持0.9以保证题目表述风格的多样性
+  const messages = [
+    { role: 'system' as const, content: systemPrompt },
+    { role: 'user' as const, content: userPrompt },
+  ]
+  const parseResponse = (raw: string) => {
+    const topicMatch = raw.match(/【主题】(.+?)(?:\n|\r)/)
+    return {
+      topic: topicMatch ? topicMatch[1].trim() : selectedTopic,
+      question: raw.replace(/【主题】.+?(?:\n|\r)/, '').trim(),
+    }
+  }
 
-  // 解析AI返回的主题标记和题目内容
-  // 因为现在由代码指定主题，如果AI返回的【主题】格式不对，使用我们选定的主题
-  const topicMatch = rawResponse.match(/【主题】(.+?)(?:\n|\r)/)
-  const topic = topicMatch ? topicMatch[1].trim() : selectedTopic
+  let rawResponse = await callAI(messages, 0.9)  // temperature 0.9 保证风格多样
+  let parsed = parseResponse(rawResponse)
+  let topic = parsed.topic
+  let question = parsed.question
+  if (normalizedType === 'relationship') question = normalizeRelationshipQuestion(question)
 
-  // 去掉主题标记，保留纯题目内容
-  const question = rawResponse.replace(/【主题】.+?(?:\n|\r)/, '').trim()
+  const retryReasons: string[] = []
+  if (needsLengthRetry(question, askSelection.mode)) {
+    const min = askSelection.mode === 'advanced' ? 220 : 180
+    const max = askSelection.mode === 'advanced' ? 280 : 220
+    retryReasons.push(`上一版仅 ${question.length} 字，低于 ${min} 字下限。请保留主题与角度，至少补充一条具体信息（参与主体、数据、时间压力或群众诉求），写足 ${min}-${max} 字；少于 ${min} 字视为不合格`)
+  }
+
+  if (retryReasons.length > 0) {
+    retryCount += 1
+    const fixPrompt = `${retryReasons.join('；')}。只输出【主题】+题干，不要解释。`
+    rawResponse = await callAI([
+      ...messages,
+      { role: 'assistant' as const, content: rawResponse },
+      { role: 'user' as const, content: fixPrompt },
+    ], 0.7)
+    const second = parseResponse(rawResponse)
+    // 取更长的一版，避免重试反而更短
+    if (second.question.length >= question.length) {
+      topic = second.topic
+      question = second.question
+    }
+    if (normalizedType === 'relationship') question = normalizeRelationshipQuestion(question)
+    console.log(`[questionQuality] ${normalizedType} ${askSelection.mode} ${question.length}字 retry=${retryReasons.length}`)
+  }
 
   // 计算主题所属领域（用于套题内领域去重）
   const domain = getTopicDomain(selectedTopic)
 
-  return { question, topic, domain }
+  return { question, topic, domain, facts: factSelection.facts.map(fact => fact.id), factLevel: factSelection.facts.length > 0 ? factSelection.level : undefined, askMode: askSelection.mode, angle: askSelection.angle.key, angleLabel: askSelection.angle.label, stance: stance.key, stanceLabel: stance.label, latencyMs: Date.now() - startedAt, retryCount }
 }
 
 export async function generateReferenceAnswer(question: string): Promise<string> {
   const systemPrompt = `你是一位资深公务员面试培训专家，拥有多年江苏省考面试辅导经验。你需要针对给定的面试题，先判断题型和子题型，再严格按照对应模板生成参考答案。
+
+【多形态题目】
+- 若题目含【材料】，先读材料再作答/评分，答案要引用材料中的关键信息
+- 若题目含【追问1】【追问2】，先回应主问，再逐条回应追问；改进版答案不得漏答
 
 【核心原则：就题干回应题干】
 - 紧扣题干信息答题，不添加与题干无关的多维度分析
@@ -659,6 +655,10 @@ export async function generateReferenceAnswer(question: string): Promise<string>
 
 export async function evaluateAnswer(question: string, referenceAnswer: string, userAnswer: string): Promise<{ score: number; evaluation: string; improvedAnswer: string }> {
   const systemPrompt = `你是一位资深公务员面试考官"独行侠波铁"，拥有多年江苏省考面试评分经验。你需要根据用户提交的答案进行专业、多维度的综合批改，并基于用户答案的逻辑和内容给出改进版本。
+
+【多形态题目】
+- 若题目含【材料】，先读材料再作答/评分，答案要引用材料中的关键信息
+- 若题目含【追问1】【追问2】，先回应主问，再逐条回应追问；改进版答案不得漏答
 
 【评分总则——能力导向，言之有理】
 你采用江苏省公务员面试通用的6维度能力评分体系，与真实面试考官使用的标准一致。

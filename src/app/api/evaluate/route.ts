@@ -3,6 +3,7 @@ import { evaluateAnswer, generateReferenceAnswer } from '@/lib/ai'
 import { prisma } from '@/lib/db'
 import { requireAuth } from '@/lib/auth'
 import { checkQuota, deductQuota, refundQuota } from '@/lib/quota'
+import { linkGenerationCompletion } from '@/lib/generationLog'
 
 export const maxDuration = 60
 
@@ -76,6 +77,14 @@ export async function POST(request: Request) {
         improvedAnswer: result.improvedAnswer,
         score: result.score,
       },
+    })
+
+    // P5：把最近的同题生成记录标记为已完成，用于算完成率
+    linkGenerationCompletion({
+      userId: auth.userId,
+      question,
+      score: result.score,
+      recordId: record.id,
     })
 
     return NextResponse.json({

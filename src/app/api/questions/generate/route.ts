@@ -1,24 +1,30 @@
 import { NextResponse } from 'next/server'
-import { generateQuestion } from '@/lib/ai'
+import { generateQuestion, getRecentTopicsForType, getTopicWindow } from '@/lib/ai'
 import { prisma } from '@/lib/db'
 import { requireAuth } from '@/lib/auth'
 import { checkQuota, deductQuota } from '@/lib/quota'
+import { logGeneration } from '@/lib/generationLog'
 
-// 每个用户保留最近使用过的主题数量（FIFO队列）
-// 增大到25以减少短周期内重复（原为10，社会现象类主题池有40+个）
+// 主题去重：全局保留 25 条；实际排除数量按题型窗口自适应（见 getTopicWindow）
 const RECENT_TOPICS_LIMIT = 25
+// 近期事实用 `#f:` 前缀存在 recentTopics 里，避免额外的 schema 迁移
+const FACT_PREFIX = '#f:'
+const RECENT_FACTS_LIMIT = 15
 
 // Vercel 函数执行上限（AI 出题可能超过默认值）
 export const maxDuration = 60
 
 export async function POST(request: Request) {
+  let logUserId: string | null = null
+  let generationStarted = false
   try {
     const auth = requireAuth(request)
     if (!auth.success) {
       return auth.response
     }
+    logUserId = auth.userId
 
-    const { type } = await request.json()
+    const { type, askMode, angle, stance } = await request.json()
 
     if (!type) {
       return NextResponse.json(
@@ -36,40 +42,85 @@ export async function POST(request: Request) {
       )
     }
 
-    // 原子事务：读取 → 出题 → 更新去重缓存
-    // 用事务保证在并发请求下不会丢失更新
-    const result = await prisma.$transaction(async (tx) => {
-      // 1. 读取当前缓存
-      const user = await tx.user.findUnique({
-        where: { id: auth.userId },
-        select: { recentTopics: true },
-      })
+    const user = await prisma.user.findUnique({
+      where: { id: auth.userId },
+      select: { recentTopics: true },
+    })
 
-      const recentTopics: string[] = user?.recentTopics ?? []
+    const stored = user?.recentTopics ?? []
+    const topicHistory = stored.filter(item => !item.startsWith(FACT_PREFIX))
+    const factHistory = stored
+      .filter(item => item.startsWith(FACT_PREFIX))
+      .map(item => item.slice(FACT_PREFIX.length))
 
-      // 2. 出题（传入排除主题）
-      const { question, topic } = await generateQuestion(type, recentTopics)
+    // 按题型取历史主题，窗口自适应（池子小的时候不再排除 25 条）
+    const excludeTopics = getRecentTopicsForType(topicHistory, type).slice(0, getTopicWindow(type))
 
-      // 3. 更新 FIFO 队列
-      const filtered = recentTopics.filter((t: string) => t !== topic)
-      const updatedTopics = [topic, ...filtered].slice(0, RECENT_TOPICS_LIMIT)
+    // AI 调用放在事务外：生成可能 10s+，塞进 Prisma 交互式事务会触发 5s 超时（P2028）
+    const safeAskMode = ['random', 'basic', 'advanced'].includes(askMode) ? askMode : 'random'
+    const safeStance = ['random', 'positive', 'problem'].includes(stance) ? stance : 'random'
 
-      await tx.user.update({
-        where: { id: auth.userId },
-        data: { recentTopics: updatedTopics },
-      })
+    generationStarted = true
+    const result = await generateQuestion(type, excludeTopics, [], {
+      recentFacts: factHistory,
+      askMode: safeAskMode,
+      angle: typeof angle === 'string' ? angle : undefined,
+      stance: safeStance,
+    })
+    const { question, topic, facts } = result
+    const generationId = logGeneration({
+      userId: auth.userId,
+      type,
+      topic: result.topic,
+      askMode: result.askMode,
+      angle: result.angle,
+      stance: result.stance,
+      facts: result.facts,
+      factLevel: result.factLevel,
+      question: result.question,
+      latencyMs: result.latencyMs,
+      retryCount: result.retryCount,
+      success: true,
+    })
 
-      return { question, topic }
+    const updatedTopics = [topic, ...topicHistory.filter(item => item !== topic)].slice(0, RECENT_TOPICS_LIMIT)
+    const updatedFacts = Array.from(new Set([...facts, ...factHistory]))
+      .slice(0, RECENT_FACTS_LIMIT)
+      .map(id => FACT_PREFIX + id)
+
+    await prisma.user.update({
+      where: { id: auth.userId },
+      data: { recentTopics: [...updatedTopics, ...updatedFacts] },
     })
 
     // 扣除额度（出题消耗0.5点）
     await deductQuota(auth.userId, 0.5)
 
     return NextResponse.json({
-      question: result.question,
+      question,
       type,
+      generationId,
+      askMode: result.askMode,
+      angle: result.angleLabel,
+      stance: result.stanceLabel,
     })
   } catch (error) {
+    if (generationStarted && logUserId) {
+      logGeneration({
+        userId: logUserId,
+        type: 'unknown',
+        topic: '',
+        askMode: 'unknown',
+        angle: 'unknown',
+        stance: 'unknown',
+        facts: [],
+        question: '',
+        latencyMs: 0,
+        retryCount: 0,
+        success: false,
+        errorCode: error instanceof Error ? error.name : 'unknown',
+      })
+    }
     console.error('Generate question error:', error)
     return NextResponse.json(
       { error: '生成题目失败，请稍后重试' },

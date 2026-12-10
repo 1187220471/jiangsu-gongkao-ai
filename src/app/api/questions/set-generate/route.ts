@@ -3,9 +3,14 @@ import { generateQuestion } from '@/lib/ai'
 import { prisma } from '@/lib/db'
 import { requireAuth } from '@/lib/auth'
 import { checkAccess } from '@/lib/quota'
+import { logGeneration } from '@/lib/generationLog'
 
 // Vercel 函数执行上限（一套题需要多次 AI 调用）
 export const maxDuration = 60
+
+// 近期事实沿用 `#f:` 前缀存在 recentTopics 里，避免额外 schema 迁移
+const FACT_PREFIX = '#f:'
+const RECENT_FACTS_LIMIT = 15
 
 // 套题题型概率配置
 const SET_CONFIG = {
@@ -75,23 +80,44 @@ export async function POST(request: Request) {
       select: { recentTopics: true },
     })
 
-    const recentTopics: string[] = user?.recentTopics ?? []
+    const stored: string[] = user?.recentTopics ?? []
+    const topicHistory = stored.filter(item => !item.startsWith(FACT_PREFIX))
+    const factHistory = stored
+      .filter(item => item.startsWith(FACT_PREFIX))
+      .map(item => item.slice(FACT_PREFIX.length))
 
     // 按概率生成每道题（领域去重：套题内不重复领域）
     const questions = []
-    const usedTopics = [...recentTopics]
+    const usedTopics = [...topicHistory]
+    const usedFacts = [...factHistory]
     const usedDomains: string[] = []
 
     for (let i = 0; i < config.questions.length; i++) {
       const qConfig = config.questions[i]
       const type = weightedRandomChoice(qConfig.types, qConfig.weights)
 
-      // 生成题目（传入已用主题 + 已用领域，双重去重）
-      const result = await generateQuestion(type, usedTopics, usedDomains)
+      // 生成题目（传入已用主题 + 已用领域 + 近期事实，多重去重）
+      const result = await generateQuestion(type, usedTopics, usedDomains, { recentFacts: usedFacts })
 
-      // 记录已使用的主题和领域
+      logGeneration({
+        userId: auth.userId,
+        type,
+        topic: result.topic,
+        askMode: result.askMode,
+        angle: result.angle,
+        stance: result.stance,
+        facts: result.facts,
+        factLevel: result.factLevel,
+        question: result.question,
+        latencyMs: result.latencyMs,
+        retryCount: result.retryCount,
+        success: true,
+      })
+
+      // 记录已使用的主题、领域与事实
       usedTopics.push(result.topic)
       usedDomains.push(result.domain)
+      usedFacts.unshift(...result.facts)
 
       questions.push({
         index: i + 1,
@@ -103,11 +129,14 @@ export async function POST(request: Request) {
       })
     }
 
-    // 更新去重缓存（只保留最近25个主题，原为10）
-    const updatedTopics = usedTopics.slice(-25)
+    // 更新去重缓存：主题 25 条、事实 15 条，统一按“最近在前”存储
+    const updatedTopics = Array.from(new Set([...usedTopics].reverse())).slice(0, 25)
+    const updatedFacts = Array.from(new Set(usedFacts))
+      .slice(0, RECENT_FACTS_LIMIT)
+      .map(id => FACT_PREFIX + id)
     await prisma.user.update({
       where: { id: auth.userId },
-      data: { recentTopics: updatedTopics },
+      data: { recentTopics: [...updatedTopics, ...updatedFacts] },
     })
 
     return NextResponse.json({

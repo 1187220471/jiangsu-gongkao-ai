@@ -6,6 +6,7 @@ import { getAuthHeaders } from '@/lib/auth'
 import { QUESTION_TYPE_LABELS } from '@/types'
 import VoiceInput from '@/components/VoiceInput'
 import AudioUploader from '@/components/AudioUploader'
+import angleData from '@/data/questionAngles.json'
 
 const questionTypes = [
   { key: 'social', label: '社会现象类' },
@@ -17,9 +18,29 @@ const questionTypes = [
   { key: 'situational', label: '情景模拟类' },
 ] as const
 
+const askModeOptions = [
+  { key: 'random', label: '随机（推荐）' },
+  { key: 'basic', label: '基础' },
+  { key: 'advanced', label: '进阶' },
+] as const
+
+const angleOptions = (angleData as { angles: Array<{ key: string; label: string }> }).angles
+  .filter((item) => item.key !== 'comprehensive')
+
+const stanceOptions = [
+  { key: 'random', label: '随机（推荐）' },
+  { key: 'positive', label: '正向肯定' },
+  { key: 'problem', label: '问题导向' },
+] as const
+
 export default function Practice() {
   const router = useRouter()
   const [selectedType, setSelectedType] = useState<string>('')
+  const [askMode, setAskMode] = useState<'random' | 'basic' | 'advanced'>('random')
+  const [angleKey, setAngleKey] = useState('')
+  const [angleLabel, setAngleLabel] = useState('')
+  const [stance, setStance] = useState<'random' | 'positive' | 'problem'>('random')
+  const [stanceLabel, setStanceLabel] = useState('')
   const [question, setQuestion] = useState('')
   const [referenceAnswer, setReferenceAnswer] = useState('')
   const [userAnswer, setUserAnswer] = useState('')
@@ -31,6 +52,7 @@ export default function Practice() {
   const [showAccessModal, setShowAccessModal] = useState(false)
   const [setLoadingMode, setSetLoadingMode] = useState<string | null>(null)
   const [isVoiceRecording, setIsVoiceRecording] = useState(false)
+  const [weakTypes, setWeakTypes] = useState<Array<{ type: string; avg: number; count: number }>>([])
   const voicePreviewRef = useRef<HTMLDivElement>(null)
 
   // 语音预览框自动滚动到底部
@@ -44,7 +66,12 @@ export default function Practice() {
     const token = localStorage.getItem('token')
     if (!token) {
       router.push('/login')
+      return
     }
+    fetch('/api/stats/weak-types', { headers: getAuthHeaders() })
+      .then(res => res.json())
+      .then(data => setWeakTypes(Array.isArray(data.weak) ? data.weak : []))
+      .catch(() => setWeakTypes([]))
   }, [router])
 
 
@@ -66,12 +93,14 @@ export default function Practice() {
       const res = await fetch('/api/questions/generate', {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ type: selectedType }),
+        body: JSON.stringify({ type: selectedType, askMode, angle: askMode === 'advanced' ? angleKey : undefined, stance }),
       })
 
       const data = await res.json()
       if (data.question) {
         setQuestion(data.question)
+        setAngleLabel(data.angle || '')
+        setStanceLabel(data.stance || '')
         setStep('question')
       } else {
         alert(data.error || '生成题目失败')
@@ -219,6 +248,20 @@ export default function Practice() {
             <h2 className="text-xl font-bold text-slate-800 mb-6 text-center">
               选择面试题型
             </h2>
+            {weakTypes.length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-2 mb-4 text-sm">
+                <span className="text-slate-500">近 90 天薄弱题型：</span>
+                {weakTypes.map(item => (
+                  <button
+                    key={item.type}
+                    onClick={() => setSelectedType(item.type)}
+                    className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100"
+                  >
+                    {QUESTION_TYPE_LABELS[item.type as keyof typeof QUESTION_TYPE_LABELS] || item.type} {item.avg} 分
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-8">
               {questionTypes.map((type) => (
                 <button
@@ -242,6 +285,82 @@ export default function Practice() {
                   <div className="font-medium">{type.label}</div>
                 </button>
               ))}
+            </div>
+            <div className="grid md:grid-cols-3 gap-4 mb-8">
+              <div className="bg-white rounded-xl border border-slate-200 p-4">
+                <div className="text-sm font-medium text-slate-700 mb-2">问法</div>
+                <div className="flex flex-wrap gap-2">
+                  {askModeOptions.map((item) => (
+                    <button
+                      key={item.key}
+                      onClick={() => setAskMode(item.key)}
+                      className={`px-3 py-1.5 rounded-lg text-sm border transition-colors ${
+                        askMode === item.key
+                          ? 'border-primary-500 bg-primary-50 text-primary-700'
+                          : 'border-slate-200 text-slate-600 hover:border-primary-300'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-400 mt-2">
+                  社会现象/态度观点/组织管理：进阶约 30%；其他题型约 10%
+                </p>
+              </div>
+              <div className="bg-white rounded-xl border border-slate-200 p-4">
+                <div className="text-sm font-medium text-slate-700 mb-2">题目取向</div>
+                <div className="flex flex-wrap gap-2">
+                  {stanceOptions.map((item) => (
+                    <button
+                      key={item.key}
+                      onClick={() => setStance(item.key)}
+                      className={`px-3 py-1.5 rounded-lg text-sm border transition-colors ${
+                        stance === item.key
+                          ? 'border-primary-500 bg-primary-50 text-primary-700'
+                          : 'border-slate-200 text-slate-600 hover:border-primary-300'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-400 mt-2">
+                  社会/态度/组织：正向约 65%；其他题型默认问题导向
+                </p>
+              </div>
+              <div className={`bg-white rounded-xl border border-slate-200 p-4 ${askMode === 'advanced' ? '' : 'opacity-60'}`}>
+                <div className="text-sm font-medium text-slate-700 mb-2">
+                  设问角度 <span className="text-xs font-normal text-slate-400">仅进阶生效</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => setAngleKey('')}
+                    disabled={askMode !== 'advanced'}
+                    className={`px-3 py-1.5 rounded-lg text-sm border transition-colors disabled:cursor-not-allowed ${
+                      askMode === 'advanced' && angleKey === ''
+                        ? 'border-primary-500 bg-primary-50 text-primary-700'
+                        : 'border-slate-200 text-slate-600 hover:border-primary-300'
+                    }`}
+                  >
+                    随机角度
+                  </button>
+                  {angleOptions.map((item) => (
+                    <button
+                      key={item.key}
+                      onClick={() => setAngleKey(item.key)}
+                      disabled={askMode !== 'advanced'}
+                      className={`px-3 py-1.5 rounded-lg text-sm border transition-colors disabled:cursor-not-allowed ${
+                        askMode === 'advanced' && angleKey === item.key
+                          ? 'border-primary-500 bg-primary-50 text-primary-700'
+                          : 'border-slate-200 text-slate-600 hover:border-primary-300'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
             <div className="text-center mb-10">
               <button
@@ -293,6 +412,19 @@ export default function Practice() {
                   {QUESTION_TYPE_LABELS[selectedType as keyof typeof QUESTION_TYPE_LABELS]}
                 </span>
                 <span className="text-xs text-slate-400">AI生成</span>
+                <span className="bg-slate-100 text-slate-500 text-xs px-2 py-0.5 rounded-full">
+                  {askModeOptions.find((item) => item.key === askMode)?.label}
+                </span>
+                {angleLabel && angleLabel !== '综合' && (
+                  <span className="bg-slate-100 text-slate-500 text-xs px-2 py-0.5 rounded-full">
+                    {angleLabel}
+                  </span>
+                )}
+                {stanceLabel && (
+                  <span className="bg-slate-100 text-slate-500 text-xs px-2 py-0.5 rounded-full">
+                    {stanceLabel}
+                  </span>
+                )}
               </div>
               <div className="text-slate-800 leading-relaxed whitespace-pre-wrap">
                 {question}
