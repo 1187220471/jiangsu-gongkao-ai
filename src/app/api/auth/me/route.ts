@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { requireAuth } from '@/lib/auth'
 
+// 读取 request.headers / URL，禁止构建期静态化
+export const dynamic = 'force-dynamic'
+
 export async function GET(request: Request) {
   try {
     const auth = requireAuth(request)
