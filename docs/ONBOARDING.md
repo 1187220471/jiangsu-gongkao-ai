@@ -260,14 +260,13 @@ DEEPSEEK_API_KEY=...
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 CRON_SECRET=...                       # 不配则三个 cron 路由一律 503（fail-closed）
 ALIYUN_ACCESS_KEY_ID=...              # 仅 OCR 需要
+ALIYUN_ACCESS_KEY_SECRET=...
 TENCENT_ASR_APPID=...                  # 语音 ASR 2.0
 TENCENT_ASR_SECRET_ID=...
 TENCENT_ASR_SECRET_KEY=...
 TENCENT_ASR_ENGINE_MODEL_TYPE=16k_zh          # 免费额度；换 16k_zh_en_2.0 则按量计费
 TENCENT_COS_BUCKET=...                         # 录音直传桶，私有读写
 TENCENT_COS_REGION=ap-nanjing
-ALIYUN_ACCESS_KEY_SECRET=...
-ALIYUN_APP_KEY=...
 WECHAT_APPID=...                      # 仅小程序登录需要
 WECHAT_SECRET=...
 ```
@@ -322,7 +321,7 @@ npm run build     # prisma generate && next build（不含 db push）
 **运维待确认项**（交接时必须当面核一遍）：
 
 1. Vercel 环境变量里的阿里云 AccessKey 是否已换成 2026-11-18 重建的那把新密钥。
-2. cron-job.org 两个任务的 URL 是否都带 `?secret=`，最近一次执行是否 200。
+2. cron-job.org 两个任务的 URL 是否都带 `?secret=`，当日执行是否 200。
 3. `check-news` 的 503 告警是否真的有人收——目前既没有调度器调用它，也没有配置告警接收方。
 4. **cron 路由没有 `maxDuration`**（`fetch-news` 478 行、`fetch-materials` 494 行，都要做 AI 筛选），Vercel 默认超时可能导致执行被截断；cron-job.org 侧已出现过 Timeout 告警。可选方案：加 `maxDuration = 60`，或拆成「抓取入库 → 异步 AI 筛选」两步。
 
@@ -335,7 +334,7 @@ npm run build     # prisma generate && next build（不含 db push）
 | 阶段 | 时间 | 占比 | 干了什么 |
 |---|---|---|---|
 | 起步 | 2026-05-11 | — | 一次提交 30+ 文件，Docker + SQLite；同日转向 Vercel + Neon |
-| 产品化爆发 | 2026-05 ~ 06-07 | **84%** | 邀请码、要闻、套题、语音（讯飞→阿里云同日替换）、真题、额度制 |
+| 产品化爆发 | 2026-05 ~ 06-07 | **84%** | 邀请码、要闻、套题、语音（讯飞→阿里云→腾讯云）、真题、额度制 |
 | 游戏化 + 双端 | 2026-07-20 ~ 08-21 | 5% | 补给站、专注、像素风、分享裂变；一次 `+2844` 行把 6 个功能迁到 Web |
 | 内容质量 | 2026-09-25 ~ 11-18 | 5% | 每周素材、要闻日期修复、五档改进版、PDF 试卷上传 |
 
@@ -363,7 +362,7 @@ npm run build     # prisma generate && next build（不含 db push）
 | 优先级 | 事项 | 说明 |
 |---|---|---|
 | P0（人工确认） | 验证新功能上线效果 | 数字版 PDF 应 0 次 OCR；扫描件逐页 OCR；生成答案首题应在句末结束；确认 Vercel 阿里云密钥已更新 |
-| P0（人工确认） | cron 鉴权后的调度验证 | 两个任务 URL 带 secret，最近执行 200 |
+| P0（人工确认） | cron 鉴权后的调度验证 | 两个任务 URL 带 secret，当日执行 200 |
 | P0 | 给两个 cron 路由补 `maxDuration` 或拆两段 | 现在没有备跑也没有超时兜底，抓取失败就是当天没要闻 |
 | P1 | 恢复一路备跑或加失败告警 | 当前只有 cron-job.org 单点；`check-news` 端点存在但无人调用 |
 | P1 | 抽 `src/lib/questionTypes.ts` 单一真源 | 消除 6 份题型副本导致的"新增题型静默回落" |
@@ -429,7 +428,7 @@ npm run build     # prisma generate && next build（不含 db push）
 **第 2 天：验证运维面**
 
 1. 确认三个 cron 的鉴权与调度状态（§8）。
-2. 在 Neon 控制台看一遍数据量与最近写入，确认没有异常堆积。
+2. 在 Neon 控制台看一遍数据量与写入时间，确认没有异常堆积。
 3. 用手机热点复核线上可用性（本机到境外链路经常抖，502/超时不一定代表服务挂了）。
 
 **第 1 周：做一件低风险、可验证的改动**

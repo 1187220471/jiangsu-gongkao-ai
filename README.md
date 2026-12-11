@@ -4,14 +4,14 @@ AI智能训练平台，支持随机出题、参考答案生成、AI智能批改�
 
 ## 功能特性
 
-- ✅ AI随机生成江苏特色面试题（8大题型，含自定义题目）
+- ✅ AI随机生成江苏特色面试题（7大题型 + 自定义题目）
 - ✅ AI生成高质量参考答案（口头化风格）
 - ✅ AI智能批改评分（六维度+改进版答案）
 - ✅ 练习记录留存（支持查看历史答题与改进版答案）
-- ✅ 语音答题（阿里云语音识别）
+- ✅ 语音答题（腾讯云 ASR 2.0：实时麦克风 + 录音文件上传/COS 直传）
 - ✅ 每日政务要闻（自动抓取+AI精选）
 - ✅ 套题训练（邀请用户专享）
-- ✅ 真题复盘（江苏省考历年真题 + AI三答对比 + 汇总参考答案，205题）
+- ✅ 真题复盘（江苏省考历年真题 + AI三答对比 + 汇总参考答案，314题）
 - ✅ 申论真题参考（2018-2026江苏申论 + 给定材料原文 + 多名师答案，109题）
 - ✅ 上传申论试卷（PDF）→ 自动切分材料与题目 → 逐题生成参考答案，存为个人试卷
 - ✅ 用户系统+历史记录
@@ -25,7 +25,8 @@ AI智能训练平台，支持随机出题、参考答案生成、AI智能批改�
 - Prisma + PostgreSQL(Neon)
 - JWT认证
 - DeepSeek API
-- 阿里云语音识别
+- 腾讯云 ASR 2.0（语音）
+- 阿里云 OCR（申论手写识别）
 
 ## 部署
 
@@ -38,9 +39,14 @@ AI智能训练平台，支持随机出题、参考答案生成、AI智能批改�
    - `JWT_SECRET` - 随机字符串(32位+)
    - `DEEPSEEK_API_KEY` - DeepSeek API Key
    - `DEEPSEEK_BASE_URL` - `https://api.deepseek.com`
-   - `ALIYUN_ACCESS_KEY_ID` - 阿里云AccessKey
-   - `ALIYUN_ACCESS_KEY_SECRET` - 阿里云Secret
-   - `ALIYUN_APP_KEY` - 阿里云语音AppKey
+   - `ALIYUN_ACCESS_KEY_ID` - 阿里云 OCR AccessKey
+   - `ALIYUN_ACCESS_KEY_SECRET` - 阿里云 OCR Secret
+   - `TENCENT_ASR_APPID` - 腾讯云账号 AppID
+   - `TENCENT_ASR_SECRET_ID` - 腾讯云 SecretId
+   - `TENCENT_ASR_SECRET_KEY` - 腾讯云 SecretKey
+   - `TENCENT_ASR_ENGINE_MODEL_TYPE` - `16k_zh`（免费额度）
+   - `TENCENT_COS_BUCKET` - 录音直传 COS 桶
+   - `TENCENT_COS_REGION` - COS 地域
    - `WECHAT_APPID` - 微信小程序 AppID
    - `WECHAT_SECRET` - 微信小程序 Secret
 4. 部署
@@ -53,9 +59,14 @@ AI智能训练平台，支持随机出题、参考答案生成、AI智能批改�
 | JWT_SECRET | JWT签名密钥 | ✅ |
 | DEEPSEEK_API_KEY | DeepSeek API密钥 | ✅ |
 | DEEPSEEK_BASE_URL | DeepSeek API地址 | ✅ |
-| ALIYUN_ACCESS_KEY_ID | 阿里云AccessKey | ❌ |
-| ALIYUN_ACCESS_KEY_SECRET | 阿里云Secret | ❌ |
-| ALIYUN_APP_KEY | 阿里云语音AppKey | ❌ |
+| ALIYUN_ACCESS_KEY_ID | 阿里云 OCR AccessKey | ❌ |
+| ALIYUN_ACCESS_KEY_SECRET | 阿里云 OCR Secret | ❌ |
+| TENCENT_ASR_APPID | 腾讯云账号 AppID | ✅（语音） |
+| TENCENT_ASR_SECRET_ID | 腾讯云 SecretId | ✅（语音） |
+| TENCENT_ASR_SECRET_KEY | 腾讯云 SecretKey | ✅（语音） |
+| TENCENT_ASR_ENGINE_MODEL_TYPE | `16k_zh` / `16k_zh_en_2.0` | ❌ |
+| TENCENT_COS_BUCKET | 录音直传 COS 桶 | ✅（上传录音） |
+| TENCENT_COS_REGION | COS 地域，如 `ap-nanjing` | ✅（上传录音） |
 | WECHAT_APPID | 微信小程序 AppID | ❌ |
 | WECHAT_SECRET | 微信小程序 Secret | ❌ |
 
@@ -91,4 +102,4 @@ node scripts/test-news-fetch.js
 
 - `.env`文件含敏感信息，**不要提交到GitHub**
 - 本地开发使用SQLite，生产使用Neon PostgreSQL
-- 语音功能需要配置阿里云环境变量
+- 语音功能需要配置腾讯云 ASR 与 COS 环境变量；OCR 才需要阿里云 AccessKey
