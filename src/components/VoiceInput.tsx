@@ -2,6 +2,8 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { getAuthHeaders } from '@/lib/auth'
+import { tencentAsrErrorMessage } from '@/lib/audioErrors'
+import { emptyTencentAsrSliceState, isPaidEngine, mergeTencentAsrSlice, parseTencentAsrMessage, type TencentAsrSliceState } from '@/lib/tencentAsrShared'
 
 interface VoiceInputProps {
   onTranscript: (text: string) => void
@@ -10,7 +12,7 @@ interface VoiceInputProps {
 }
 
 /**
- * 计算增量文本：阿里云语音识别返回的文本可能包含对前面内容的修正，
+ * 计算增量文本：腾讯云语音识别返回的文本可能包含对前面内容的修正，
  * 不能简单用 startsWith，需要用最长公共后缀找到真正的增量部分。
  */
 function getIncrementalText(last: string, current: string): string {
@@ -48,8 +50,11 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
   const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'paused'>('idle')
   const [transcript, setTranscript] = useState('')
   const [error, setError] = useState('')
-  const [engine, setEngine] = useState<'aliyun' | 'browser'>('aliyun')
+  const [engine, setEngine] = useState<'tencent' | 'browser'>('tencent')
   const [elapsedTime, setElapsedTime] = useState(0)
+  // 当前引擎是否按量计费（大模型2.0 无免费额度）
+  const [paidEngine, setPaidEngine] = useState<boolean | null>(null)
+  const [engineName, setEngineName] = useState('')
 
   // Refs
   const recognitionRef = useRef<any>(null)
@@ -66,10 +71,19 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
   const lastTextRef = useRef<string>('')
   // 暂停/恢复时需要跨会话累积文本
   const accumulatedTextRef = useRef<string>('')
-  // 是否正在主动暂停（区分"用户点暂停"和"阿里云 WS 自动 close"）
+  // 是否正在主动暂停（区分"用户点暂停"和"腾讯云 WS 自动 close"）
   const pausingRef = useRef<boolean>(false)
   // 录音状态 ref（供 WS 回调使用，避免闭包陈旧值）
   const recordingStateRef = useRef<'idle' | 'recording' | 'paused'>('idle')
+  // 是否已给出致命错误（避免 onclose 用“连接已关闭”覆盖友好提示）
+  const fatalErrorRef = useRef<boolean>(false)
+  const finalizeDoneRef = useRef<boolean>(false)
+  // 分片文本状态；腾讯云同一分片的 voice_text_str 是累计值
+  const sliceStateRef = useRef<TencentAsrSliceState>(emptyTencentAsrSliceState())
+  // 是否已经收到 final=1，避免服务端正常关闭时误报“连接错误”
+  const finalReceivedRef = useRef<boolean>(false)
+  // 计时器到点/服务端 final 时的停止回调，避免使用尚未定义的 stopRecording
+  const stopRecordingRef = useRef<() => void>(() => {})
 
   // 同步 state → ref
   useEffect(() => {
@@ -112,7 +126,10 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
   }, [])
 
   useEffect(() => {
-    return cleanup
+    return () => {
+      stopRecordingRef.current = () => {}
+      cleanup()
+    }
   }, [cleanup])
 
   // 通知父组件录音状态
@@ -120,22 +137,27 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
     onRecordingChange?.(recordingState === 'recording')
   }, [recordingState, onRecordingChange])
 
-  // ==================== 阿里云 ====================
-  const startAliyunRecording = useCallback(async (isResume: boolean = false) => {
+  // ==================== 腾讯云 ASR 2.0 ====================
+  const startTencentRecording = useCallback(async (isResume: boolean = false) => {
     try {
       setError('')
+      fatalErrorRef.current = false
+      finalizeDoneRef.current = false
+      finalReceivedRef.current = false
 
-      // 获取 Token
-      const tokenRes = await fetch('/api/voice/aliyun-token', {
+      // 服务端生成带签名的 WS URL，SecretKey 不下发浏览器
+      const signRes = await fetch('/api/voice/tencent-sign', {
         headers: getAuthHeaders(),
       })
-      const tokenData = await tokenRes.json()
-      if (!tokenData.token) {
-        setError('获取语音识别Token失败')
+      const signData = await signRes.json()
+      if (!signData.url) {
+        setError(signData.error || '获取语音识别签名失败')
         return
       }
+      setPaidEngine(typeof signData.paidEngine === 'boolean' ? signData.paidEngine : isPaidEngine(signData.engineModelType || ''))
+      setEngineName(signData.engineModelType || '')
 
-      // 获取麦克风（暂停恢复时复用已有 stream；新开始才申请）
+      // 获取麦克风（暂停恢复时复用已有 stream）
       let stream = streamRef.current
       if (!stream || !stream.active) {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -153,47 +175,23 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
       const source = audioContext.createMediaStreamSource(stream)
       const processor = audioContext.createScriptProcessor(4096, 1, 1)
 
-      const wsUrl = `wss://nls-gateway.cn-shanghai.aliyuncs.com/ws/v1?token=${tokenData.token}`
-      const ws = new WebSocket(wsUrl)
+      const ws = new WebSocket(signData.url)
       wsRef.current = ws
 
-      if (!isResume) {
-        accumulatedTextRef.current = ''
-      }
+      if (!isResume) accumulatedTextRef.current = ''
       fullTextRef.current = ''
       lastTextRef.current = ''
+      sliceStateRef.current = emptyTencentAsrSliceState()
 
       ws.onopen = () => {
-        const generateId = () =>
-          Array.from({ length: 32 }, () =>
-            Math.floor(Math.random() * 16).toString(16)
-          ).join('')
-
-        const startCmd = {
-          header: {
-            message_id: generateId(),
-            task_id: generateId(),
-            namespace: 'SpeechRecognizer',
-            name: 'StartRecognition',
-            appkey: tokenData.appKey,
-          },
-          payload: {
-            format: 'pcm',
-            sample_rate: 16000,
-            enable_intermediate_result: true,
-            enable_punctuation_prediction: true,
-            enable_inverse_text_normalization: true,
-          },
-        }
-        ws.send(JSON.stringify(startCmd))
-
+        // V2 协议：连上后直接发送二进制 PCM，不需要 StartRecognition 命令
         processor.onaudioprocess = (e) => {
           if (ws.readyState === WebSocket.OPEN) {
             const inputData = e.inputBuffer.getChannelData(0)
             const int16Data = new Int16Array(inputData.length)
             for (let i = 0; i < inputData.length; i++) {
-              const s = Math.max(-1, Math.min(1, inputData[i]))
-              int16Data[i] = s < 0 ? s * 0x8000 : s * 0x7FFF
+              const sample = Math.max(-1, Math.min(1, inputData[i]))
+              int16Data[i] = sample < 0 ? sample * 0x8000 : sample * 0x7FFF
             }
             ws.send(int16Data.buffer)
           }
@@ -202,7 +200,6 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
         sourceRef.current = source
         processorRef.current = processor
         audioContextRef.current = audioContext
-
         source.connect(processor)
         processor.connect(audioContext.destination)
 
@@ -211,9 +208,6 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
           startTimeRef.current = Date.now()
           totalPauseRef.current = 0
           setElapsedTime(0)
-        } else {
-          // 恢复：从暂停中扣除的时间重新开始计时
-          // startTime 保持不变，totalPause 已累加
         }
 
         timerRef.current = setInterval(() => {
@@ -221,71 +215,69 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
           const effectiveElapsed = Math.floor((now - startTimeRef.current - totalPauseRef.current) / 1000)
           setElapsedTime(effectiveElapsed)
           if (effectiveElapsed * 1000 >= MAX_DURATION) {
-            stopRecording()
+            stopRecordingRef.current()
           }
         }, 1000)
       }
 
       ws.onmessage = (event) => {
-        const data = JSON.parse(event.data)
-        if (data.header?.name === 'RecognitionResultChanged') {
-          const text = data.payload?.result || ''
-          if (text) {
-            const newPart = getIncrementalText(lastTextRef.current, text)
-            lastTextRef.current = text
-            fullTextRef.current = text
-            setTranscript(accumulatedTextRef.current + text)
-            if (newPart) {
-              onTranscript(newPart)
-            }
-          }
-        } else if (data.header?.name === 'RecognitionCompleted') {
-          const text = data.payload?.result || ''
-          if (text) {
-            fullTextRef.current = text
-          }
-          setTranscript(accumulatedTextRef.current + text)
-          const correction = getIncrementalText(lastTextRef.current, text)
-          if (correction) {
-            onTranscript(correction)
-          }
-        } else if (data.header?.name === 'Error') {
-          setError(`识别错误: ${data.payload?.message || data.header?.status_message || '未知错误'}`)
-          stopRecording()
+        let data: any
+        try { data = JSON.parse(event.data) } catch { return }
+        const parsed = parseTencentAsrMessage(data)
+        if (parsed.code && parsed.code !== 0) {
+          fatalErrorRef.current = true
+          setError(tencentAsrErrorMessage(parsed.code, parsed.message))
+          stopRecordingRef.current()
+          return
+        }
+        if (parsed.text) {
+          const merged = mergeTencentAsrSlice(sliceStateRef.current, parsed)
+          sliceStateRef.current = merged.state
+          lastTextRef.current = merged.fullText
+          fullTextRef.current = merged.fullText
+          setTranscript(accumulatedTextRef.current + merged.fullText)
+          if (merged.newPart) onTranscript(merged.newPart)
+        }
+
+        if (parsed.final) {
+          finalReceivedRef.current = true
+          stopRecordingRef.current()
         }
       }
 
       ws.onerror = () => {
-        setError('语音识别连接错误')
-        stopRecording()
+        // final 之后的关闭是正常的，不弹“连接错误”
+        if (finalReceivedRef.current) return
+        if (fullTextRef.current) {
+          setError('语音识别连接中断，已保留已识别内容')
+        } else {
+          setError('语音识别连接错误')
+        }
+        stopRecordingRef.current()
       }
 
       ws.onclose = (event) => {
-        console.log('[VoiceInput] WS closed, code:', event.code, 'state:', recordingStateRef.current, 'pausing:', pausingRef.current)
-        // 主动暂停导致的 close，不处理
         if (pausingRef.current) {
           pausingRef.current = false
           return
         }
-        if (!fullTextRef.current && !transcript) {
+        if (!finalReceivedRef.current && !fullTextRef.current && !transcript && !fatalErrorRef.current) {
           setError(`连接已关闭 (${event.code})，请重试`)
         }
-        // 自动 close（如阿里云分段重连），不停止录音，由上层管理
         if (recordingStateRef.current === 'recording') {
-          // 不调用 stopRecording()，让录音继续
-          // 阿里云长语音分17段时，每段 WS close 后会自动重连新 WS
+          // 服务端 final 后自动 close，这里做一次收尾
+          stopRecordingRef.current()
         }
       }
     } catch (err: any) {
-      console.error('启动阿里云录音失败:', err)
+      console.error('启动腾讯云录音失败:', err)
       setError(`启动录音失败: ${err.message || '未知错误'}`)
       cleanup()
       setRecordingState('idle')
     }
-  }, [onTranscript, cleanup, transcript])
+  }, [onTranscript, cleanup])  // 不再依赖 transcript：onclose 里读到的 transcript 是旧值
 
-  const stopAliyunRecording = useCallback(() => {
-    // 断开音频处理
+  const stopTencentRecording = useCallback(() => {
     if (processorRef.current) {
       try { processorRef.current.disconnect() } catch (e) {}
       processorRef.current = null
@@ -299,45 +291,40 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
       audioContextRef.current = null
     }
 
-    // 发送停止识别并关闭 WS
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({
-        header: {
-          message_id: Date.now().toString(),
-          task_id: Date.now().toString(),
-          namespace: 'SpeechRecognizer',
-          name: 'StopRecognition',
-        },
-      }))
-      setTimeout(() => {
-        if (wsRef.current) {
-          wsRef.current.close()
-          wsRef.current = null
-        }
-        // 补发最终文本
-        if (fullTextRef.current) {
-          const correction = getIncrementalText(lastTextRef.current, fullTextRef.current)
-          if (correction) {
-            onTranscript(correction)
-          }
-        }
-        // 释放麦克风
-        if (streamRef.current) {
-          streamRef.current.getTracks().forEach(t => t.stop())
-          streamRef.current = null
-        }
-      }, 2000)
-    } else {
-      cleanup()
+    const finalize = () => {
+      if (finalizeDoneRef.current) return
+      finalizeDoneRef.current = true
+      if (fullTextRef.current) {
+        const correction = getIncrementalText(lastTextRef.current, fullTextRef.current)
+        if (correction) onTranscript(correction)
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop())
+        streamRef.current = null
+      }
+      wsRef.current = null
+      setRecordingState('idle')
+      setElapsedTime(0)
     }
 
-    setRecordingState('idle')
-    setElapsedTime(0)
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      // V2 协议：发送 end 后等待最终识别结果
+      wsRef.current.send(JSON.stringify({ type: 'end' }))
+      setTimeout(() => {
+        if (wsRef.current) {
+          try { wsRef.current.close() } catch (e) {}
+        }
+        finalize()
+      }, 1500)
+    } else {
+      finalize()
+    }
+
     if (timerRef.current) {
       clearInterval(timerRef.current)
       timerRef.current = null
     }
-  }, [cleanup, onTranscript])
+  }, [onTranscript])
 
   // ==================== 浏览器原生 ====================
   const startBrowserRecording = useCallback((isResume: boolean = false) => {
@@ -441,6 +428,7 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
     accumulatedTextRef.current += fullTextRef.current
     fullTextRef.current = ''
     lastTextRef.current = ''
+    sliceStateRef.current = emptyTencentAsrSliceState()
 
     // 停止计时器
     if (timerRef.current) {
@@ -463,22 +451,15 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
       audioContextRef.current = null
     }
 
-    if (engine === 'aliyun') {
+    if (engine === 'tencent') {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({
-          header: {
-            message_id: Date.now().toString(),
-            task_id: Date.now().toString(),
-            namespace: 'SpeechRecognizer',
-            name: 'StopRecognition',
-          },
-        }))
+        wsRef.current.send(JSON.stringify({ type: 'end' }))
         setTimeout(() => {
           if (wsRef.current) {
-            wsRef.current.close()
+            try { wsRef.current.close() } catch (e) {}
             wsRef.current = null
           }
-        }, 1500)
+        }, 800)
       }
     } else {
       if (recognitionRef.current) {
@@ -496,34 +477,39 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
     // 累加暂停时长
     totalPauseRef.current += Date.now() - pauseStartRef.current
 
-    if (engine === 'aliyun') {
-      // 阿里云需要全新 WS 会话（token 可能过期，重新获取）
-      startAliyunRecording(true)
+    if (engine === 'tencent') {
+      // 腾讯云每次会话都需要新的 voice_id 与签名
+      startTencentRecording(true)
     } else {
       startBrowserRecording(true)
     }
-  }, [recordingState, engine, startAliyunRecording, startBrowserRecording])
+  }, [recordingState, engine, startTencentRecording, startBrowserRecording])
 
   // ==================== 开始 / 停止 ====================
   const startRecording = useCallback(() => {
-    if (engine === 'aliyun') {
-      startAliyunRecording(false)
+    if (engine === 'tencent') {
+      startTencentRecording(false)
     } else {
       startBrowserRecording(false)
     }
-  }, [engine, startAliyunRecording, startBrowserRecording])
+  }, [engine, startTencentRecording, startBrowserRecording])
 
   const stopRecording = useCallback(() => {
-    if (engine === 'aliyun') {
-      stopAliyunRecording()
+    if (engine === 'tencent') {
+      stopTencentRecording()
     } else {
       stopBrowserRecording()
     }
-  }, [engine, stopAliyunRecording, stopBrowserRecording])
+  }, [engine, stopTencentRecording, stopBrowserRecording])
+
+  // 让内部回调始终拿到最新的 stopRecording
+  useEffect(() => {
+    stopRecordingRef.current = stopRecording
+  }, [stopRecording])
 
   const toggleEngine = useCallback(() => {
     if (recordingState !== 'idle') return
-    setEngine(prev => prev === 'aliyun' ? 'browser' : 'aliyun')
+    setEngine(prev => prev === 'tencent' ? 'browser' : 'tencent')
   }, [recordingState])
 
   // ==================== 渲染 ====================
@@ -564,9 +550,9 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
           <button
             onClick={toggleEngine}
             className="text-xs px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50"
-            title="切换语音引擎"
+            title={engineName ? `当前引擎：${engineName}${paidEngine ? '（按量计费）' : '（免费额度）'}` : '切换语音引擎'}
           >
-            {engine === 'aliyun' ? '阿里云' : '浏览器'}
+            {engine === 'tencent' ? '腾讯云' : '浏览器'}
           </button>
         )}
 
@@ -624,6 +610,13 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
               </button>
             )}
           </>
+        )}
+
+        {/* 计费提示：大模型2.0 无免费额度 */}
+        {engine === 'tencent' && paidEngine === true && (
+          <span className="text-xs px-2 py-1 rounded bg-amber-50 text-amber-600 border border-amber-200">
+            {engineName} 按量计费
+          </span>
         )}
 
         {/* 错误提示 */}

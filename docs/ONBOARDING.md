@@ -24,12 +24,12 @@
 | 小程序仓库 | `git@github.com:1187220471/jiangsu-gongkao-ai-miniapp.git` |
 | 技术栈 | Next.js 14 App Router + React 18 + TypeScript + Tailwind + Prisma 5 + Neon PostgreSQL |
 | AI | DeepSeek `deepseek-chat`（缺 Key 时回落 `qwen-max`），统一入口 `src/lib/ai.ts` |
-| 第三方 | 阿里云 NLS（语音）、阿里云 OCR（手写识别）、微信登录 |
+| 第三方 | 腾讯云 ASR 2.0（语音）、阿里云 OCR（手写识别）、微信登录 |
 | 部署 | Vercel（region `sin1`）+ Neon（新加坡），GitHub push 触发自动构建 |
 | 代码规模 | Web：`src` + `prisma` 约 2.1 万行 TS/TSX；47 个 API 路由、24 个页面、22 个 Prisma 模型；170 次提交（2026-05-11 起） |
 | 小程序 | Taro 4.2.0，5 个主包页 + 6 个分包（共 18 个分包页），AppID `wxc080dddfc5b7cda2` |
 | 当前分支状态 | Web `main` 与 `origin/main` 同步、工作区干净；小程序 `main@738cdb3`，仅一个未跟踪的记忆文件 |
-| 测试 | `npm test` 63 例（quota / supply / examCountdown / 申论切分 / 主题窗口 / 政策事实 / 角度与取向 / 出题质量门 / 日志 hash），无 E2E |
+| 测试 | `npm test` 78 例（quota / supply / examCountdown / 申论切分 / 主题窗口 / 政策事实 / 角度与取向 / 出题质量门 / 日志 hash / 腾讯云签名 / 消息解析 / 分片合并 / 录音文件识别 / COS / 音频错误），无 E2E |
 
 **先记住一件事**：Web 与小程序是两个完全独立的 Git 仓库，没有代码交叉；它们只在「API 契约 + 数据库」这一层耦合。
 
@@ -44,7 +44,7 @@
 | 模块 | 用户拿到什么 | Web | 小程序 |
 |---|---|---|---|
 | 面试 AI 训练 | 7 类题型出题 → 参考答案 → 6 维度批改（100 分）+ 改进版答案；自定义题目；套题训练（邀请制） | ✅ | ✅ |
-| 语音答题 | 实时麦克风识别 + 录音文件上传（阿里云 ASR） | ✅ | ✅ |
+| 语音答题 | 实时麦克风识别 + 录音文件上传（腾讯云 ASR 2.0） | ✅ | ✅ |
 | 面试真题复盘 | 205 题（2008–2026，A/B/C 类 + 结构化小组 + 地市单招），AI 三答对比 + 汇总参考答案 + 收藏 + 手写 OCR | ✅ | ✅（列表/详情） |
 | 申论真题参考 | 109 题 / 27 卷（2018–2026），给定材料原文 + 多名师答案（匿名化）+ AI 参考答案 + 4 维度批改 + 手写 OCR | ✅ | ✅ |
 | 申论试卷上传 | **Web 独有**：PDF（数字版/扫描件）→ 规则切分材料与题目 → 逐题生成参考答案，存为个人私有试卷 | ✅ | ❌ |
@@ -79,7 +79,7 @@
               Prisma ───────┘           └─────── HTTPS
                             │                    │
                     ┌───────▼──────┐   ┌─────────▼─────────────┐
-                    │ Neon Postgres│   │ DeepSeek / 阿里云 NLS │
+                    │ Neon Postgres│   │ DeepSeek / 腾讯云 ASR │
                     │  22 models   │   │ 阿里云 OCR / 微信登录 │
                     └──────────────┘   └───────────────────────┘
                             ▲
@@ -259,7 +259,13 @@ JWT_SECRET=...
 DEEPSEEK_API_KEY=...
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 CRON_SECRET=...                       # 不配则三个 cron 路由一律 503（fail-closed）
-ALIYUN_ACCESS_KEY_ID=...              # 语音/OCR 才需要
+ALIYUN_ACCESS_KEY_ID=...              # 仅 OCR 需要
+TENCENT_ASR_APPID=...                  # 语音 ASR 2.0
+TENCENT_ASR_SECRET_ID=...
+TENCENT_ASR_SECRET_KEY=...
+TENCENT_ASR_ENGINE_MODEL_TYPE=16k_zh          # 免费额度；换 16k_zh_en_2.0 则按量计费
+TENCENT_COS_BUCKET=...                         # 录音直传桶，私有读写
+TENCENT_COS_REGION=ap-nanjing
 ALIYUN_ACCESS_KEY_SECRET=...
 ALIYUN_APP_KEY=...
 WECHAT_APPID=...                      # 仅小程序登录需要
@@ -393,9 +399,18 @@ npm run build     # prisma generate && next build（不含 db push）
 | `LEGACY_TYPE_MAP` 里的「观点分析 / 词句理解」 | 兼容库里旧题型字符串，删前先查库 |
 | `ShenlunQuestion.referenceAnswer` 永远是 null | 真答案在 `ShenlunTeacherAnswer` 里 `teacherName='AI参考答案'` |
 | `public/pdf.worker.min.mjs` 1.4MB | PDF 解析运行时依赖，删了上传功能直接坏 |
+| 录音上传走 COS 直传 | 浏览器 PUT 到 COS，不经过 Vercel；单文件 ≤512MB。COS 未配置时 ≤4MB 回落服务端直传 |
+| COS 上传报 CORS/403 | 桶 CORS 必须允许来源的 PUT，Allow-Headers 配 `*`，Expose-Headers 配 `ETag` |
 | 申论答案生成要串行 | 绕 Vercel 60s 硬上限，不是设计缺陷 |
 | 素材 `articles` 类型是 String | 历史设计，读写都要 `JSON.parse` / `stringify` |
 | `prisma/migrations/baseline` 只有 13 张表 | SQLite→Postgres 的起点快照，不是完整迁移链；不要删，也不要依赖 |
+| 腾讯云 ASR 报 `4004`/`4003` | 资源包耗尽或服务未开通；控制台购买资源包/开通 ASR，或临时切浏览器引擎 |
+| 腾讯云 ASR 报 `4002 密钥不存在` | SecretId/SecretKey 填错或被禁用；到 CAM 控制台核对，注意前后空格 |
+| 大模型2.0 引擎无免费额度 | 免费只有通用引擎（实时 5 小时/月、文件 10 小时/月）；试用期用 `16k_zh` |
+| m4a 上传报 `EncodingError` | 只有 AAC 编码的 m4a 能解码；ALAC/AMR 需转成 AAC/mp3/wav |
+| ASR 2.0 有返回但文本为空 | 普通模式文本在 `result.voice_text_str`，不在 `sentences`；用 `parseTencentAsrMessage` 统一解析 |
+| 语音答题文字重复 | V2 同一分片内 `voice_text_str` 是累计值，跨分片会重置；必须用 `mergeTencentAsrSlice`，不能对整段做最长公共后缀 |
+| 识别完成后弹“连接错误” | `final=1` 后服务端正常关闭也会触发 onerror；用 `finalReceivedRef` 抑制 |
 | `User.recentTopics` 里混着 `#f:` 开头的事实 ID | 出题去重的零迁移方案；读时按前缀拆分，不要当成主题 |
 | 同一主题每次候选事实可能不同 | 出题是 top 候选随机 1–2 条 + 近期排除，不是确定性映射 |
 | 主题池不在 `ai.ts` 里 | 2026-12-09 已外置到 `src/data/questionTopics.json`；`ai.ts` 只加载，不再硬编码主题 |
