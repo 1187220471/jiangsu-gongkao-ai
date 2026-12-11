@@ -12,37 +12,17 @@ interface VoiceInputProps {
 }
 
 /**
- * 计算增量文本：腾讯云语音识别返回的文本可能包含对前面内容的修正，
- * 不能简单用 startsWith，需要用最长公共后缀找到真正的增量部分。
+ * 计算增量文本：只按“公共前缀”截取，避免最长公共后缀在跨分片时重复拼接。
+ * 正常情况下 current 是 last 的扩展；若服务端改写导致回退，则暂不追加。
  */
 function getIncrementalText(last: string, current: string): string {
   if (!last) return current
-  if (current === last) return ''
-
-  let commonLen = 0
-  const minLen = Math.min(last.length, current.length)
-  for (let i = 1; i <= minLen; i++) {
-    if (last[last.length - i] === current[current.length - i]) {
-      commonLen++
-    } else {
-      break
-    }
-  }
-
-  if (commonLen >= 2) {
-    const lastPrefix = last.slice(0, last.length - commonLen)
-    const currentPrefix = current.slice(0, current.length - commonLen)
-    if (currentPrefix.startsWith(lastPrefix)) {
-      return current.slice(lastPrefix.length)
-    }
-    return current.slice(Math.max(0, last.length - commonLen))
-  }
-
-  if (current.startsWith(last)) {
-    return current.slice(last.length)
-  }
-
-  return current
+  if (current.startsWith(last)) return current.slice(last.length)
+  if (last.startsWith(current)) return ''
+  let common = 0
+  const min = Math.min(last.length, current.length)
+  while (common < min && last[common] === current[common]) common++
+  return current.slice(common)
 }
 
 export default function VoiceInput({ onTranscript, disabled, onRecordingChange }: VoiceInputProps) {
@@ -82,6 +62,9 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
   const sliceStateRef = useRef<TencentAsrSliceState>(emptyTencentAsrSliceState())
   // 是否已经收到 final=1，避免服务端正常关闭时误报“连接错误”
   const finalReceivedRef = useRef<boolean>(false)
+  // 防止双击/重复调用同时开两个 WebSocket
+  const startingRef = useRef<boolean>(false)
+  const sessionIdRef = useRef<number>(0)
   // 计时器到点/服务端 final 时的停止回调，避免使用尚未定义的 stopRecording
   const stopRecordingRef = useRef<() => void>(() => {})
 
@@ -139,6 +122,11 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
 
   // ==================== 腾讯云 ASR 2.0 ====================
   const startTencentRecording = useCallback(async (isResume: boolean = false) => {
+    if (startingRef.current) return
+    startingRef.current = true
+    pausingRef.current = false
+    const sessionId = ++sessionIdRef.current
+    const isCurrentSession = () => sessionId === sessionIdRef.current
     try {
       setError('')
       fatalErrorRef.current = false
@@ -184,6 +172,8 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
       sliceStateRef.current = emptyTencentAsrSliceState()
 
       ws.onopen = () => {
+        if (!isCurrentSession()) { ws.close(); return }
+        startingRef.current = false
         // V2 协议：连上后直接发送二进制 PCM，不需要 StartRecognition 命令
         processor.onaudioprocess = (e) => {
           if (ws.readyState === WebSocket.OPEN) {
@@ -221,6 +211,7 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
       }
 
       ws.onmessage = (event) => {
+        if (!isCurrentSession() || finalizeDoneRef.current) return
         let data: any
         try { data = JSON.parse(event.data) } catch { return }
         const parsed = parseTencentAsrMessage(data)
@@ -233,10 +224,11 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
         if (parsed.text) {
           const merged = mergeTencentAsrSlice(sliceStateRef.current, parsed)
           sliceStateRef.current = merged.state
+          const delta = getIncrementalText(lastTextRef.current, merged.fullText)
           lastTextRef.current = merged.fullText
           fullTextRef.current = merged.fullText
           setTranscript(accumulatedTextRef.current + merged.fullText)
-          if (merged.newPart) onTranscript(merged.newPart)
+          if (delta) onTranscript(delta)
         }
 
         if (parsed.final) {
@@ -246,6 +238,7 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
       }
 
       ws.onerror = () => {
+        if (!isCurrentSession()) return
         // final 之后的关闭是正常的，不弹“连接错误”
         if (finalReceivedRef.current) return
         if (fullTextRef.current) {
@@ -257,6 +250,7 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
       }
 
       ws.onclose = (event) => {
+        if (!isCurrentSession()) return
         if (pausingRef.current) {
           pausingRef.current = false
           return
@@ -270,14 +264,19 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
         }
       }
     } catch (err: any) {
+      if (!isCurrentSession()) return
       console.error('启动腾讯云录音失败:', err)
       setError(`启动录音失败: ${err.message || '未知错误'}`)
       cleanup()
       setRecordingState('idle')
+    } finally {
+      if (isCurrentSession()) startingRef.current = false
     }
   }, [onTranscript, cleanup])  // 不再依赖 transcript：onclose 里读到的 transcript 是旧值
 
   const stopTencentRecording = useCallback(() => {
+    // 不在这里失效 session：用户点“结束”后仍要接收最后一段识别结果
+    startingRef.current = false
     if (processorRef.current) {
       try { processorRef.current.disconnect() } catch (e) {}
       processorRef.current = null
@@ -307,15 +306,16 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
       setElapsedTime(0)
     }
 
+    const alreadyFinal = finalReceivedRef.current
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      // V2 协议：发送 end 后等待最终识别结果
-      wsRef.current.send(JSON.stringify({ type: 'end' }))
+      // V2 协议：发送 end 后等待最终识别结果；已收到 final 就不再重复发
+      if (!alreadyFinal) wsRef.current.send(JSON.stringify({ type: 'end' }))
       setTimeout(() => {
         if (wsRef.current) {
           try { wsRef.current.close() } catch (e) {}
         }
         finalize()
-      }, 1500)
+      }, alreadyFinal ? 0 : 1500)
     } else {
       finalize()
     }
@@ -421,7 +421,9 @@ export default function VoiceInput({ onTranscript, disabled, onRecordingChange }
   const pauseRecording = useCallback(() => {
     if (recordingState !== 'recording') return
 
-    // 标记主动暂停
+    // 标记主动暂停，旧会话消息不再处理
+    sessionIdRef.current++
+    startingRef.current = false
     pausingRef.current = true
 
     // 保存当前累积文本
