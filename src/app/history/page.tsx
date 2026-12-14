@@ -18,6 +18,15 @@ interface Record {
 
 const PAGE_SIZE = 20
 
+type Source = 'all' | 'interview' | 'shenlun' | 'zhenti'
+
+const SOURCE_TABS: Array<{ key: Source; label: string; empty: string }> = [
+  { key: 'all', label: '全部', empty: '还没有练习记录' },
+  { key: 'interview', label: '面试练习', empty: '还没有面试练习记录' },
+  { key: 'shenlun', label: '申论', empty: '还没有申论练习记录' },
+  { key: 'zhenti', label: '真题复盘', empty: '还没有真题复盘记录' },
+]
+
 export default function History() {
   const router = useRouter()
   const [records, setRecords] = useState<Record[]>([])
@@ -26,6 +35,7 @@ export default function History() {
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [source, setSource] = useState<Source>('all')
 
   useEffect(() => {
     const token = localStorage.getItem('token')
@@ -35,16 +45,18 @@ export default function History() {
     }
 
     let cancelled = false
+    setLoading(true)
 
     ;(async () => {
       try {
-        const res = await fetch(`/api/history?page=1&pageSize=${PAGE_SIZE}`, {
+        const res = await fetch(`/api/history?page=1&pageSize=${PAGE_SIZE}&source=${source}`, {
           headers: { Authorization: `Bearer ${token}` },
         })
         const data = await res.json()
         if (!cancelled && data.records) {
           setRecords(data.records)
           setTotal(data.total || 0)
+          setPage(1)
         }
       } catch {
         // 保留空列表，不阻塞页面
@@ -56,7 +68,7 @@ export default function History() {
     return () => {
       cancelled = true
     }
-  }, [router])
+  }, [router, source])
 
   const loadMore = async () => {
     if (loadingMore) return
@@ -69,7 +81,7 @@ export default function History() {
     setLoadingMore(true)
     try {
       const next = page + 1
-      const res = await fetch(`/api/history?page=${next}&pageSize=${PAGE_SIZE}`, {
+      const res = await fetch(`/api/history?page=${next}&pageSize=${PAGE_SIZE}&source=${source}`, {
         headers: { Authorization: `Bearer ${token}` },
       })
       const data = await res.json()
@@ -159,7 +171,24 @@ export default function History() {
       </header>
 
       <div className="max-w-4xl mx-auto px-4 py-8">
-        <h2 className="text-xl font-bold text-slate-800 mb-6">练习记录</h2>
+        <h2 className="text-xl font-bold text-slate-800 mb-4">练习记录</h2>
+
+        {/* 按来源分域：面试练习 / 申论 / 真题复盘三源混存在同一张表 */}
+        <div className="flex gap-2 mb-6 overflow-x-auto">
+          {SOURCE_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              onClick={() => setSource(tab.key)}
+              className={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
+                source === tab.key
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:border-primary-300'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
 
         {loading ? (
           <div className="text-center py-12">
@@ -168,7 +197,9 @@ export default function History() {
         ) : records.length === 0 ? (
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-12 text-center">
             <div className="text-4xl mb-4">📝</div>
-            <div className="text-slate-500 mb-4">还没有练习记录</div>
+            <div className="text-slate-500 mb-4">
+              {SOURCE_TABS.find((tab) => tab.key === source)?.empty || '还没有练习记录'}
+            </div>
             <button
               onClick={() => router.push('/practice')}
               className="bg-primary-600 hover:bg-primary-700 text-white font-medium px-6 py-2 rounded-lg transition-colors"

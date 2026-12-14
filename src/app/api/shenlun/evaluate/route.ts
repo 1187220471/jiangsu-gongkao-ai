@@ -51,6 +51,8 @@ export async function POST(request: Request) {
 
     const isBigEssay = question.questionType === '大作文'
     const cost = isBigEssay ? 2 : 1
+    // 本题满分：题库未标注时按 20 分（历史约定）
+    const fullScore = question.score || 20
 
     const quota = await checkQuota(auth.userId, cost)
     if (!quota.allowed) {
@@ -72,14 +74,14 @@ export async function POST(request: Request) {
       question.questionText,
       question.materials.map(m => ({ materialNum: String(m.materialNum), content: m.content })),
       question.questionType,
-      question.score || 20,
+      fullScore,
       question.wordLimit,
       referenceAnswer,
       question.answers.filter(a => a.teacherName !== 'AI参考答案').map(a => ({ teacherName: a.teacherName, answerText: a.answerText })),
       userAnswer
     )
 
-    const record = await prisma.record.create({
+    const record = await prisma.practiceRecord.create({
       data: {
         userId: auth.userId,
         questionType: `shenlun-${question.questionType}`,
@@ -89,6 +91,7 @@ export async function POST(request: Request) {
         evaluation: result.evaluation,
         improvedAnswer: result.improvedAnswer,
         score: result.score,
+        maxScore: fullScore,
       },
     })
 

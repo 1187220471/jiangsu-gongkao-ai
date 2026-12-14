@@ -180,13 +180,28 @@
 
 时评的分论点常常是 15–30 字的排比小标题，曾因 `.filter(l => l.length >= 40)` 被当噪声删掉，导致分论点提取全错。清洗按**噪声特征**过滤（页首导航用"同类行 ≥5 条"成片识别），不按长度。`thesis`/`subPoints` 一律**原文摘录**，不得概括改写。改了代码不会修历史数据，需按 URL 重抓回填。
 
-### 5.7 双端共享逻辑有 5 份副本
+#### 数据源与历史补录（2026-12-13 补录实测）
 
-这 5 个工具函数 Web 与小程序各有一份实现，改一端必须同步另一端：
+| 模块 | 主数据源 | 翻页 | 关键点 |
+|---|---|---|---|
+| 每日要闻 | 新华报业搜索接口 `www.xhby.net/search/byw/story.json`（`keyword=江苏&orderKey=d&searchType=0`） | `pageNo` 递增，按 `publishTime+8h` 归日 | 日期来自 ObjectId/URL，不得兜底为今天 |
+| 每周素材 | 共产党员网 `tougao.12371.cn/tuijian.php?&page=N`（另有甘肃网、南方网） | 列表自带 `fabu_time` | 每篇正文 ≥200 字才有效；来源需标注站点 |
 
-`supply`（学习点/抽卡）、`focus`（专注）、`dailyTask`（每日任务）、`examCountdown`（倒计时）、`theme`（双主题元数据）
+补录脚本在 `scripts/`（**已被 gitignore，不得被构建依赖**）：`backfill-news.ts`、`backfill-materials.ts`，均支持 `--dry` / `--write`，按日期/周跳过已有数据，可重复执行。两者复用 `src/lib/newsAi.ts`（`aiFilter`）与 `src/lib/materialsAi.ts`（`aiCurate`），与线上抓取同一套逻辑。
+
+> 写入走 **Neon HTTPS 驱动**（`@neondatabase/serverless`）：本机 5432 被网络阻断时 Prisma 会 `P1001`/`ECONNRESET`，补录脚本因此绕开 Prisma。
+
+### 5.7 双端同构逻辑只有 3 份副本（+1 份题型数据）
+
+只有 3 个工具函数在 Web 与小程序各有一份**同构实现**，改一端必须同步另一端：
+
+`dailyTask`（每日任务）、`examCountdown`（倒计时）、`theme`（双主题元数据）
 
 Web 在 `src/lib/`，小程序在 `src/utils/`。不同步 = 双端行为漂移。
+
+⚠️ `supply` / `focus` 两端虽然同名，但**不是副本**：Web 侧是服务端 Prisma 业务逻辑（`supply.ts` 410 行、`focus.ts` 199 行），小程序侧只是调 `/api/supply/*`、`/api/focus/*` 的 API 客户端（131 行、63 行）。试图让它们「保持一致」反而会破坏分层。
+
+2026-12-13 起，**面试题型清单**是第 4 份需要双端同构的数据：Web 在 `src/data/interviewTypes.ts`，小程序在 `src/utils/interviewTypes.ts`。新增或改名题型必须两端同时改，且不得再在页面/路由里另建英中映射表。
 
 
 ### 5.8 出题链路与政策事实库（2026-12-09）
@@ -352,6 +367,9 @@ npm run build     # prisma generate && next build（不含 db push）
 | 11-18 下午 | 代码审查 + 4 项 P0：cron 鉴权、AI 路由 `maxDuration` + 退点、`Record` 索引与分页、删除含 `.env` 的 zip | `abf62f5`..`a60d9c7` |
 | 12-09 | 面试出题接入政策事实库：189 条事实 + 检索注入 + 出题去重（P0/P1，后扩至 474） | 本地 |
 | 12-10 | P2 主题池 254；P3 国家时政 285（总 474）；P4 问法/角度/正向 65% + 质量门；P5 生成日志 + 周报 + 薄弱题型 | 本地 |
+| 12-11 | 语音答题由阿里云 NLS 实时流式 → **腾讯云 ASR 2.0**：录音文件识别 + COS 预签名直传（≤512MB）；分片文字重复改为前缀差量 | `b7e1ff8`、`3541ce2` |
+| 12-13 | 排查并修复 **cron 401 致要闻断供 25 天**（cron-job.org URL 缺 `secret`）；补录要闻 25 天 + 素材 6 周 | `2dbf3cd`、`49295b2` |
+| 12-13 | `aiFilter`/`aiCurate` 抽到 `src/lib/newsAi.ts`、`materialsAi.ts`，供补录脚本复用 | 同上 |
 
 ### 9.3 当前状态（一句话）
 
@@ -362,15 +380,15 @@ npm run build     # prisma generate && next build（不含 db push）
 | 优先级 | 事项 | 说明 |
 |---|---|---|
 | P0（人工确认） | 验证新功能上线效果 | 数字版 PDF 应 0 次 OCR；扫描件逐页 OCR；生成答案首题应在句末结束；确认 Vercel 阿里云密钥已更新 |
-| P0（人工确认） | cron 鉴权后的调度验证 | 两个任务 URL 带 secret，当日执行 200 |
-| P0 | 给两个 cron 路由补 `maxDuration` 或拆两段 | 现在没有备跑也没有超时兜底，抓取失败就是当天没要闻 |
+| P0（人工确认） | cron 鉴权后的调度验证 | `fetch-news` 已于 12-13 恢复并验证 200（27s）；`fetch-materials` 的 secret 待确认 |
+| P0 | 给两个 cron 路由补 `maxDuration` 或拆两段 | 现在没有备跑也没有超时兜底，抓取失败就是当天没要闻；27s 已接近 cron-job.org 30s 硬顶 |
 | P1 | 恢复一路备跑或加失败告警 | 当前只有 cron-job.org 单点；`check-news` 端点存在但无人调用 |
 | P1 | 抽 `src/lib/questionTypes.ts` 单一真源 | 消除 6 份题型副本导致的"新增题型静默回落" |
 | P1 | 抽 `src/lib/constants.ts` | `SCALE`、8 处单价、各处 8000/5000/30000 字数上限 |
 | P1 | `Record` 增 `source` + `sourceId` | 废弃字符串前缀嗅探 |
 | P1 | 申论/真题抽公共层 | 预计 -700~900 行；风险最高，放最后 |
 | P1 | `scripts/` 拆 `tools/`（入库）+ `scripts/local/`（忽略） | 杜绝构建事故复发 |
-| P2 | 清死代码 | `/api/custom-answer`、`answerQuestion()`、`User.coins`、`Feedback.isRead`、`ShenlunQuestion.referenceAnswer`、`output:'standalone'`、`swcMinify`、`@neondatabase/serverless`、`@types/uuid` |
+| P2 | 清死代码 | `/api/custom-answer`、`answerQuestion()`、`User.coins`、`Feedback.isRead`、`ShenlunQuestion.referenceAnswer`、`output:'standalone'`、`swcMinify`、`@types/uuid`。⚠️ **`@neondatabase/serverless` 不在此列**——`scripts/backfill-*.ts` 依赖它绕开本机 5432 阻断 |
 | P2 | `.env.example` 补齐 | 缺 `DATABASE_URL`、`CRON_SECRET`、三个 `ALIYUN_*` |
 | P2 | 小程序统一 `request()` | 消除 21 处硬编码域名 |
 | 待决策 | 浙江版扩展 | 倾向"单站点可切换"，但 prompt 目前硬编码，需先抽象为配置驱动 |

@@ -1,3 +1,5 @@
+import { INTERVIEW_TYPE_LABELS, type InterviewType } from '@/data/interviewTypes'
+
 export interface User {
   id: string
   username: string
@@ -15,23 +17,10 @@ export interface RecordItem {
   createdAt: string
 }
 
-export type QuestionType =
-  | 'social'
-  | 'attitude'
-  | 'organize'
-  | 'emergency'
-  | 'relationship'
-  | 'self'
-  | 'situational'
-  | 'custom'
+// 题型标签统一来自 src/data/interviewTypes.ts；此处仅追加 UI 层的「自定义题目」。
+export type QuestionType = InterviewType | 'custom'
 
 export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
-  social: '社会现象类',
-  attitude: '态度观点类',
-  organize: '组织管理类',
-  emergency: '应急应变类',
-  relationship: '人际关系类',
-  self: '自我认知类',
-  situational: '情景模拟类',
+  ...INTERVIEW_TYPE_LABELS,
   custom: '自定义题目',
 }

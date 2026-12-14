@@ -20,6 +20,7 @@ interface ProfileData {
   stats: {
     totalPractices: number
     avgScore: number | null
+    shenlunScoreRate: number | null
   }
 }
 
@@ -346,20 +347,29 @@ export default function Profile() {
         {/* 使用统计 */}
         <div className="card-pixel p-6">
           <h3 className="text-base font-bold text-slate-800 mb-4">使用统计</h3>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="bg-slate-50 rounded-xl p-4 text-center">
-              <div className="text-3xl font-bold text-primary-600">
+          <div className="grid grid-cols-3 gap-3">
+            <div className="bg-slate-50 rounded-xl p-3 text-center">
+              <div className="text-2xl font-bold text-primary-600">
                 {profile.stats.totalPractices}
               </div>
-              <div className="text-sm text-slate-500 mt-1">总练习次数</div>
+              <div className="text-xs text-slate-500 mt-1">练习次数</div>
             </div>
-            <div className="bg-slate-50 rounded-xl p-4 text-center">
-              <div className="text-3xl font-bold text-primary-600">
+            <div className="bg-slate-50 rounded-xl p-3 text-center">
+              <div className="text-2xl font-bold text-primary-600">
                 {profile.stats.avgScore ?? '--'}
               </div>
-              <div className="text-sm text-slate-500 mt-1">平均分</div>
+              <div className="text-xs text-slate-500 mt-1">面试平均</div>
+            </div>
+            <div className="bg-slate-50 rounded-xl p-3 text-center">
+              <div className="text-2xl font-bold text-primary-600">
+                {profile.stats.shenlunScoreRate != null ? `${profile.stats.shenlunScoreRate}%` : '--'}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">申论得分率</div>
             </div>
           </div>
+          <p className="text-xs text-slate-400 mt-3">
+            面试为百分制均分；申论已按各题满分归一，可直接对照
+          </p>
         </div>
 
         {/* 练习记录 */}

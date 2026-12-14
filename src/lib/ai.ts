@@ -2,6 +2,11 @@ import questionAnglesData from '../data/questionAngles.json'
 import questionStancesData from '../data/questionStances.json'
 import questionTopicsData from '../data/questionTopics.json'
 import { buildFactBlock, pickFactsForQuestion, selectPolicyFacts, type FactSelection } from './policyFacts'
+import {
+  INTERVIEW_TYPE_ALIASES,
+  interviewTypeLabel,
+  type InterviewType,
+} from '../data/interviewTypes'
 
 export interface AIMessage {
   role: 'system' | 'user' | 'assistant'
@@ -90,7 +95,7 @@ export async function callAI(
 
 // 主题池与元数据：外置到 src/data/questionTopics.json（2026-12-09 起）
 // 字段：id / type / topic / domain / tags / factQuery / status / source
-export type TopicType = 'social' | 'attitude' | 'organize' | 'emergency' | 'relationship' | 'self' | 'situational'
+export type TopicType = InterviewType
 
 export interface TopicRecord {
   id: string
@@ -148,14 +153,6 @@ function getRandomTopic(type: string, excludeTopics: string[] = [], excludeDomai
   return candidatePool[idx]
 }
 
-// 旧版小程序客户端（1.0.2 已发布）的题型 id 别名，规范到标准 7 类 id
-const TYPE_ALIASES: Record<string, string> = {
-  comprehensive: 'social', // 旧"综合分析" = 社会现象+态度观点
-  planning: 'organize',
-  simulation: 'situational',
-  material: 'social',
-}
-
 export type FactsMode = 'off' | 'random' | 'deterministic'
 export type AskMode = 'random' | 'basic' | 'advanced'
 
@@ -197,7 +194,7 @@ const PROBLEM = STANCE_MAP.get('problem') as StanceRecord
 
 /** 按题型抽取向：社会/态度/组织正向 65%，其余题型全部问题导向 */
 export function pickStance(type: string, mode: 'random' | StanceKey = 'random'): StanceRecord {
-  const normalized = TYPE_ALIASES[type] || type
+  const normalized = INTERVIEW_TYPE_ALIASES[type] || type
   if (mode === 'positive' || mode === 'problem') return mode === 'positive' ? POSITIVE : PROBLEM
   const weight = STANCE_DATA.weights[normalized]
   const positiveRate = weight ? weight.positive : 0
@@ -230,7 +227,7 @@ export function pickAskSelection(
   preferredAngle?: string,
   stance: StanceKey = 'problem',
 ): AskSelection {
-  const normalized = TYPE_ALIASES[type] || type
+  const normalized = INTERVIEW_TYPE_ALIASES[type] || type
   if (mode === 'basic') return { mode: 'basic', angle: COMPREHENSIVE }
 
   const applicable = ANGLES.filter(angle => {
@@ -304,7 +301,7 @@ export function needsLengthRetry(question: string, mode: 'basic' | 'advanced'): 
 
 /** 某题型的主题池大小（用于自适应去重窗口） */
 export function getTopicPoolSize(type: string): number {
-  const normalized = TYPE_ALIASES[type] || type
+  const normalized = INTERVIEW_TYPE_ALIASES[type] || type
   return (QUESTION_TOPICS[normalized] || QUESTION_TOPICS['social']).length
 }
 
@@ -316,7 +313,7 @@ export function getTopicWindow(type: string): number {
 
 /** 从全局 recentTopics 中筛出属于指定题型的历史主题 */
 export function getRecentTopicsForType(recentTopics: string[], type: string): string[] {
-  const normalized = TYPE_ALIASES[type] || type
+  const normalized = INTERVIEW_TYPE_ALIASES[type] || type
   const pool = new Set(QUESTION_TOPICS[normalized] || [])
   return recentTopics.filter(topic => pool.has(topic))
 }
@@ -327,18 +324,8 @@ export async function generateQuestion(
   excludeDomains: string[] = [],
   options: GenerateQuestionOptions = {},
 ): Promise<{ question: string; topic: string; domain: string; facts: string[]; factLevel?: string; askMode: 'basic' | 'advanced'; angle: string; angleLabel: string; stance: StanceKey; stanceLabel: string; latencyMs: number; retryCount: number }> {
-  const normalizedType = TYPE_ALIASES[type] || type
-  const typeMap: Record<string, string> = {
-    'social': '社会现象类',
-    'attitude': '态度观点类',
-    'organize': '组织管理类',
-    'emergency': '应急应变类',
-    'relationship': '人际关系类',
-    'self': '自我认知类',
-    'situational': '情景模拟类',
-  }
-
-  const typeName = typeMap[normalizedType] || '社会现象类'
+  const normalizedType = INTERVIEW_TYPE_ALIASES[type] || type
+  const typeName = interviewTypeLabel(normalizedType)
   const startedAt = Date.now()
   let retryCount = 0
 

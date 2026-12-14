@@ -66,7 +66,7 @@ export async function POST(request: Request) {
     const result = await evaluateAnswer(question, finalReferenceAnswer, userAnswer)
 
     // 保存记录
-    const record = await prisma.record.create({
+    const record = await prisma.practiceRecord.create({
       data: {
         userId: auth.userId,
         questionType: type || 'social',

@@ -3,29 +3,13 @@ import { evaluateAnswer, generateReferenceAnswer } from '@/lib/ai'
 import { prisma } from '@/lib/db'
 import { requireAuth } from '@/lib/auth'
 import { checkQuota, deductQuota, refundQuota } from '@/lib/quota'
+import { normalizeInterviewType } from '@/data/interviewTypes'
 
 // 强制动态：避免边缘缓存导致额度/记录异常
 export const dynamic = 'force-dynamic'
 
 // Vercel 函数执行上限（AI 批改可能超过默认值）
 export const maxDuration = 60
-
-// 真题 questionType 字符串 → 内部 enum 映射（供 evaluate prompt 使用）
-const TYPE_MAP: Record<string, string> = {
-  '社会现象类': 'social',
-  '态度观点类': 'attitude',
-  '组织管理类': 'organize',
-  '应急应变类': 'emergency',
-  '人际关系类': 'relationship',
-  '自我认知类': 'self',
-  '情景模拟类': 'situational',
-}
-
-function normalizeType(raw: string | null | undefined): string {
-  if (!raw) return 'social'
-  const trimmed = raw.trim()
-  return TYPE_MAP[trimmed] || 'social'
-}
 
 export async function POST(request: Request) {
   let chargedUserId: string | null = null
@@ -84,14 +68,14 @@ export async function POST(request: Request) {
 
     const result = await evaluateAnswer(questionText, finalReferenceAnswer, userAnswer)
 
-    const typeKey = normalizeType(questionType)
+    const typeKey = normalizeInterviewType(questionType)
 
     // 写练习记录（question 字段记真题文本 + 标识，方便 history 区分来源）
     const markedQuestion = questionId
       ? `[真题#${questionId}] ${questionText}`
       : questionText
 
-    const record = await prisma.record.create({
+    const record = await prisma.practiceRecord.create({
       data: {
         userId: auth.userId,
         questionType: typeKey,

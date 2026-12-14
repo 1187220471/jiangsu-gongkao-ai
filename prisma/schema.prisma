@@ -21,7 +21,7 @@ model User {
   accessExpire     DateTime?
   accessLevel      String    @default("none")
   recentTopics     String[]  @default([])
-  records          Record[]
+  records          PracticeRecord[]
   userPoints       UserPoints?
   userCollections  UserCollection[]
   focusSessions    FocusSession[]
@@ -29,7 +29,9 @@ model User {
   generationLogs   GenerationLog[]
 }
 
-model Record {
+/// 一次练习记录（出题→作答→批改的完整闭环）
+/// 模型名避开 TS 内置 Record 泛型；物理表名仍为 "Record"，避免数据迁移
+model PracticeRecord {
   id              String   @id @default(uuid())
   userId          String
   questionType    String
@@ -39,10 +41,13 @@ model Record {
   evaluation      String?
   improvedAnswer  String?
   score           Int?
+  /// 分值上限：申论记录按题满分（10/15/20/25/40）写入，用于算得分率；面试记录为 null（百分制）
+  maxScore        Int?
   createdAt       DateTime @default(now())
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt(sort: Desc)])
+  @@map("Record")
 }
 
 model InvitationCode {

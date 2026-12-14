@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { INTERVIEW_TYPES } from '@/data/interviewTypes'
 
 interface QuotaInfo {
   hasAccess: boolean
@@ -190,20 +191,12 @@ export default function InterviewPage() {
         <div className="mt-8 card-pixel p-5">
           <h3 className="text-sm font-bold text-slate-800 mb-4 text-center">支持的面试题型</h3>
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2">
-            {[
-              '社会现象类',
-              '态度观点类',
-              '组织管理类',
-              '应急应变类',
-              '人际关系类',
-              '自我认知类',
-              '情景模拟类',
-            ].map((type) => (
+            {INTERVIEW_TYPES.map(({ key, label }) => (
               <div
-                key={type}
+                key={key}
                 className="bg-slate-100 rounded-lg px-3 py-2 text-xs text-slate-600 text-center"
               >
-                {type}
+                {label}
               </div>
             ))}
           </div>

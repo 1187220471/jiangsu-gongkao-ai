@@ -4,6 +4,7 @@ import { prisma } from '@/lib/db'
 import { requireAuth } from '@/lib/auth'
 import { checkAccess } from '@/lib/quota'
 import { logGeneration } from '@/lib/generationLog'
+import { interviewTypeLabel } from '@/data/interviewTypes'
 
 // Vercel 函数执行上限（一套题需要多次 AI 调用）
 export const maxDuration = 60
@@ -122,7 +123,7 @@ export async function POST(request: Request) {
       questions.push({
         index: i + 1,
         type,
-        typeName: getTypeName(type),
+        typeName: interviewTypeLabel(type),
         question: result.question,
         topic: result.topic,
         domain: result.domain,
@@ -154,15 +155,3 @@ export async function POST(request: Request) {
   }
 }
 
-function getTypeName(type: string): string {
-  const typeMap: Record<string, string> = {
-    'social': '社会现象类',
-    'attitude': '态度观点类',
-    'organize': '组织管理类',
-    'emergency': '应急应变类',
-    'relationship': '人际关系类',
-    'self': '自我认知类',
-    'situational': '情景模拟类',
-  }
-  return typeMap[type] || '社会现象类'
-}

@@ -4,19 +4,10 @@ import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { getAuthHeaders } from '@/lib/auth'
 import { QUESTION_TYPE_LABELS } from '@/types'
+import { INTERVIEW_TYPES as questionTypes } from '@/data/interviewTypes'
 import VoiceInput from '@/components/VoiceInput'
 import AudioUploader from '@/components/AudioUploader'
 import angleData from '@/data/questionAngles.json'
-
-const questionTypes = [
-  { key: 'social', label: '社会现象类' },
-  { key: 'attitude', label: '态度观点类' },
-  { key: 'organize', label: '组织管理类' },
-  { key: 'emergency', label: '应急应变类' },
-  { key: 'relationship', label: '人际关系类' },
-  { key: 'self', label: '自我认知类' },
-  { key: 'situational', label: '情景模拟类' },
-] as const
 
 const askModeOptions = [
   { key: 'random', label: '随机（推荐）' },
