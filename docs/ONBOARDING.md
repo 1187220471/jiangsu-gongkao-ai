@@ -336,7 +336,7 @@ npm run build     # prisma generate && next build（不含 db push）
 **运维待确认项**（交接时必须当面核一遍）：
 
 1. Vercel 环境变量里的阿里云 AccessKey 是否已换成 2026-11-18 重建的那把新密钥 —— 已确认：2026-12-15 手机复核，扫描件 OCR 正常。
-2. cron-job.org 两个任务的 URL 是否都带 `?secret=`，当日执行是否 200 —— `fetch-news` 2026-12-13 已验 200；`fetch-materials` 待确认。
+2. cron-job.org 两个任务的 URL 是否都带 `?secret=`，当日执行是否 200 —— `fetch-news` 2026-12-13 已验 200；`fetch-materials` **待修**：2026-11-23 起无任何执行日志（含 12-14），手调带 secret 正常（200/16 篇/25s），判断是调度端 URL 缺 secret 被 401 挡在写日志之前。2026-12-16 已手调补齐当周素材。
 3. `check-news` 的 503 告警是否真的有人收 —— 已在 cron-job.org 配置调度，失败通知收件人为项目所有者。
 4. **cron 路由没有 `maxDuration`**（`fetch-news` 478 行、`fetch-materials` 494 行，都要做 AI 筛选），Vercel 默认超时可能导致执行被截断；cron-job.org 侧已出现过 Timeout 告警。可选方案：加 `maxDuration = 60`，或拆成「抓取入库 → 异步 AI 筛选」两步。
 
@@ -379,7 +379,7 @@ npm run build     # prisma generate && next build（不含 db push）
 
 | 优先级 | 事项 | 说明 |
 |---|---|---|
-| P0（人工确认） | cron 鉴权后的调度验证 | `fetch-news` 已于 12-13 恢复并验证 200（27s）；`fetch-materials` 的 secret 待确认 |
+| P0（人工确认） | cron 鉴权后的调度验证 | `fetch-news` 已于 12-13 恢复并验证 200（27s）；`fetch-materials` 调度端 URL 的 secret 仍待修（2026-12-16 手调通过，见 9.3） |
 | P0 | 给两个 cron 路由补 `maxDuration` 或拆两段 | 现在没有备跑也没有超时兜底，抓取失败就是当天没要闻；27s 已接近 cron-job.org 30s 硬顶 |
 | P1 | 恢复一路备跑 | cron-job.org 单点；`check-news` 告警已于 2026-12-16 接入，失败能发现但仍无备跑 |
 | P1 | 抽 `src/lib/questionTypes.ts` 单一真源 | 消除 6 份题型副本导致的"新增题型静默回落" |
