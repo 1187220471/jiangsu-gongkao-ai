@@ -328,16 +328,16 @@ npm run build     # prisma generate && next build（不含 db push）
 | 数据库 | Neon PostgreSQL，新加坡；schema 变更**只在本地** `db push`，Vercel 构建不碰库 |
 | 要闻调度 | cron-job.org 每日 19:05（北京时间）→ `/api/cron/fetch-news?secret=...`。**没有备跑**（Vercel Cron 配置已移除） |
 | 素材调度 | cron-job.org 每周一 08:00 → `/api/cron/fetch-materials?secret=...`。同样没有备跑 |
-| 巡检 | `/api/cron/check-news` 只读检查昨日数据，缺失返回 503；**当前没有任何调度器调用它，也没有人接收告警**——是一个"预留但未接线"的端点 |
+| 巡检 | `/api/cron/check-news` 只读检查昨日数据，缺失返回 503。**2026-12-16 起 cron-job.org 每日调用**（19:05 主抓取之后），非 2xx 触发失败通知 |
 | 小程序 | 微信开发者工具 → 上传 → 公众平台提审；AppID `wxc080dddfc5b7cda2` |
 
 三个 cron 路由自 2026-11-18 起校验 `CRON_SECRET`（`src/lib/cronAuth.ts`，常量时间比较）。未配置该环境变量时 **fail-closed 返回 503**。改密钥需同时更新 Vercel 环境变量与 cron-job.org 的 URL。
 
 **运维待确认项**（交接时必须当面核一遍）：
 
-1. Vercel 环境变量里的阿里云 AccessKey 是否已换成 2026-11-18 重建的那把新密钥。
-2. cron-job.org 两个任务的 URL 是否都带 `?secret=`，当日执行是否 200。
-3. `check-news` 的 503 告警是否真的有人收——目前既没有调度器调用它，也没有配置告警接收方。
+1. Vercel 环境变量里的阿里云 AccessKey 是否已换成 2026-11-18 重建的那把新密钥 —— 已确认：2026-12-15 手机复核，扫描件 OCR 正常。
+2. cron-job.org 两个任务的 URL 是否都带 `?secret=`，当日执行是否 200 —— `fetch-news` 2026-12-13 已验 200；`fetch-materials` 待确认。
+3. `check-news` 的 503 告警是否真的有人收 —— 已在 cron-job.org 配置调度，失败通知收件人为项目所有者。
 4. **cron 路由没有 `maxDuration`**（`fetch-news` 478 行、`fetch-materials` 494 行，都要做 AI 筛选），Vercel 默认超时可能导致执行被截断；cron-job.org 侧已出现过 Timeout 告警。可选方案：加 `maxDuration = 60`，或拆成「抓取入库 → 异步 AI 筛选」两步。
 
 ---
@@ -381,7 +381,7 @@ npm run build     # prisma generate && next build（不含 db push）
 |---|---|---|
 | P0（人工确认） | cron 鉴权后的调度验证 | `fetch-news` 已于 12-13 恢复并验证 200（27s）；`fetch-materials` 的 secret 待确认 |
 | P0 | 给两个 cron 路由补 `maxDuration` 或拆两段 | 现在没有备跑也没有超时兜底，抓取失败就是当天没要闻；27s 已接近 cron-job.org 30s 硬顶 |
-| P1 | 恢复一路备跑或加失败告警 | 当前只有 cron-job.org 单点；`check-news` 端点存在但无人调用 |
+| P1 | 恢复一路备跑 | cron-job.org 单点；`check-news` 告警已于 2026-12-16 接入，失败能发现但仍无备跑 |
 | P1 | 抽 `src/lib/questionTypes.ts` 单一真源 | 消除 6 份题型副本导致的"新增题型静默回落" |
 | P1 | 抽 `src/lib/constants.ts` | `SCALE`、8 处单价、各处 8000/5000/30000 字数上限 |
 | P1 | `Record` 增 `source` + `sourceId` | 废弃字符串前缀嗅探 |
@@ -397,7 +397,7 @@ npm run build     # prisma generate && next build（不含 db push）
 
 | 风险 | 现状 | 建议 |
 |---|---|---|
-| **定时任务单点** | 只有 cron-job.org；Vercel Cron 已移除；`check-news` 无人调用 | 恢复备跑或至少配失败通知 |
+| **定时任务单点** | 只有 cron-job.org；Vercel Cron 已移除；`check-news` 告警已接入（2026-12-16） | 恢复备跑（失败后已有告警，可发现但不会自动补） |
 | 历史 `.env` 进过 git（初始提交 → `1602eb9` 才移除） | DeepSeek 密钥已轮换；JWT 未轮换；DashScope 已删 | 仓库若为 public，必须评估 `git filter-repo` |
 | 本地开发直连生产库 | 当前 `.env` 就是生产连接串 | 新接手人第一件事：换独立库 |
 | 无 E2E、无 CI | 只有 36 例单测，构建靠人肉 | 至少给申论切分、额度、要闻日期加回归 |
