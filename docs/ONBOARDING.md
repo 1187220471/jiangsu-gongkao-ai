@@ -338,7 +338,7 @@ npm run build     # prisma generate && next build（不含 db push）
 1. Vercel 环境变量里的阿里云 AccessKey 是否已换成 2026-11-18 重建的那把新密钥 —— 已确认：2026-12-15 手机复核，扫描件 OCR 正常。
 2. cron-job.org 两个任务的 URL 是否都带 `?secret=`，当日执行是否 200 —— `fetch-news` 2026-12-13 已验 200；`fetch-materials` 已于 2026-12-16 晚重设 URL 并执行成功（此前 11-23 起 401，原因是 URL 缺 secret，无日志）；该任务每周一 08:00 定时触发，**下一次定时验证为 2026-12-21**。
 3. `check-news` 的 503 告警是否真的有人收 —— 已在 cron-job.org 配置调度，失败通知收件人为项目所有者。
-4. **cron 路由没有 `maxDuration`**（`fetch-news` 478 行、`fetch-materials` 494 行，都要做 AI 筛选），Vercel 默认超时可能导致执行被截断；cron-job.org 侧已出现过 Timeout 告警。可选方案：加 `maxDuration = 60`，或拆成「抓取入库 → 异步 AI 筛选」两步。
+4. **cron 路由没有 `maxDuration`**（`fetch-news` 478 行、`fetch-materials` 494 行，都要做 AI 筛选），Vercel 默认超时可能导致执行被截断；cron-job.org 侧已出现过 Timeout 告警（2026-12-17 `fetch-news` 被 30s 切断，服务端 28.5s 已成功入库）。可选方案：加 `maxDuration = 60`，或拆成「抓取入库 → 异步 AI 筛选」两步。**2026-12-18 方案1 已上线**：要闻简介由 100-150 压到 70-90 字以减少 AI 输出（提交 `936d8e5`），当日手动触发 16.0s（但候选仅 9 条，非严格对照），**12-19 19:05 定时复验**；仍越线则叠方案2（拆两段 / 减条数）。
 
 ---
 
@@ -379,8 +379,8 @@ npm run build     # prisma generate && next build（不含 db push）
 
 | 优先级 | 事项 | 说明 |
 |---|---|---|
-| P0（人工确认） | cron 鉴权后的调度验证 | `fetch-news` 已于 12-13 恢复并验证 200（27s）；`fetch-materials` 已于 12-16 晚重设 URL 并执行成功（每周一 08:00 定时首跑待 12-21 验证） |
-| P0 | 给两个 cron 路由补 `maxDuration` 或拆两段 | 现在没有备跑也没有超时兜底，抓取失败就是当天没要闻；27s 已接近 cron-job.org 30s 硬顶 |
+| P0（人工确认） | cron 鉴权后的调度验证 | `fetch-news` 12-13 恢复 200；12-17 被 cron-job.org 30s 切断（服务端 28.5s 已成功入库）→ 12-18 方案1 上线（简介压到 70-90 字），**12-19 19:05 复验耗时**。`fetch-materials` 12-16 晚重设 URL 并执行成功，**每周一 08:00 定时首跑待 12-21 验证** |
+| P0 | 给两个 cron 路由补 `maxDuration` 或拆两段 | 没有备跑也没有超时兜底，抓取失败就是当天没要闻；方案1 已于 2026-12-18 上线，仍越线则叠方案2（拆两段 / 减条数）或补 `maxDuration = 60` |
 | P1 | 恢复一路备跑 | cron-job.org 单点；`check-news` 告警已于 2026-12-16 接入，失败能发现但仍无备跑 |
 | P1 | 抽 `src/lib/questionTypes.ts` 单一真源 | 消除 6 份题型副本导致的"新增题型静默回落" |
 | P1 | 抽 `src/lib/constants.ts` | `SCALE`、8 处单价、各处 8000/5000/30000 字数上限 |
@@ -390,7 +390,6 @@ npm run build     # prisma generate && next build（不含 db push）
 | P2 | 清死代码 | `/api/custom-answer`、`answerQuestion()`、`User.coins`、`Feedback.isRead`、`ShenlunQuestion.referenceAnswer`、`output:'standalone'`、`swcMinify`、`@types/uuid`。⚠️ **`@neondatabase/serverless` 不在此列**——`scripts/backfill-*.ts` 依赖它绕开本机 5432 阻断 |
 | P2 | `.env.example` 补齐 | 缺 `DATABASE_URL`、`CRON_SECRET`、三个 `ALIYUN_*` |
 | P2 | 小程序统一 `request()` | 消除 21 处硬编码域名 |
-| 待决策 | 浙江版扩展 | 倾向"单站点可切换"，但 prompt 目前硬编码，需先抽象为配置驱动 |
 | 待决策 | `JWT_SECRET` 是否轮换 | 历史 `.env` 确实进过 git，但 `User.id` 是 uuid v4、无接口泄露他人 id，暂判无可利用前提；仓库若转公开或出现异常登录须重开此决策 |
 
 ### 9.5 已知风险（按严重度）
