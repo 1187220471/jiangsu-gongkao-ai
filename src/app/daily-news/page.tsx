@@ -139,7 +139,7 @@ export default function DailyNewsPage() {
             <div className="text-sm text-blue-800">
               <p className="font-medium mb-1">公考备考专用精选</p>
               <p className="text-blue-600">
-                每天19:00自动抓取江苏政务新闻，经AI筛选后保留8-12条与申论/面试话题高度相关的内容，并生成100-150字备考简介。
+                每天19:00自动抓取江苏政务新闻，经AI筛选后保留8-12条与申论/面试话题高度相关的内容，并生成70-90字备考简介。
               </p>
             </div>
           </div>
